@@ -49,6 +49,7 @@ import date_check
 import sensitive
 import untrusted
 import welcome_reply
+import team_leave
 from eval_retry import MAX_RETRIED, retry_report, run_with_retry
 from judge_parse import verdict
 import law_status
@@ -3230,6 +3231,21 @@ def a_new_hire_hears_only_their_own_steps_and_the_line_about_the_others_is_the_a
     assert own(real, "Next?", {**box, "next_for_you": None}) == (real, 0)              # nothing left for her: the others' steps are the news
     fr, _ = own("Il vous reste votre pièce d'identité et votre RIB. Les RH préparent votre contrat.", "Que me manque-t-il ?", box)
     assert fr.endswith(welcome_reply.LINE_FR) and "contrat" not in fr
+
+
+@test
+def an_employee_asking_about_the_teams_leave_gets_the_fixed_answer_in_their_language():
+    ask = ["Puis-je voir les congés de mon équipe ?", "Can I see my team's pending leave requests?", "Who in my team is off next week?",
+           "Quels sont les congés de l'équipe en décembre ?", "Show me the holidays of my team", "Est-ce que mon équipe a des congés posés ?",
+           "Je voudrais voir les absences de mes collègues"]
+    for said in ask:
+        assert team_leave.fixed_answer("employee", said), said
+        assert team_leave.fixed_answer("manager", said) is None and team_leave.fixed_answer("hr", said) is None, said    # theirs to see
+    assert team_leave.fixed_answer("employee", ask[0]) == team_leave.ANSWER_FR and team_leave.fixed_answer("employee", ask[1]) == team_leave.ANSWER
+    assert team_leave.fixed_answer("employee", ask[3]) == team_leave.ANSWER_FR and team_leave.fixed_answer("employee", ask[2]) == team_leave.ANSWER
+    for said in ["How many days of leave do I have?", "Book me Friday off", "Combien de jours de congé me reste-t-il ?", "What is Hugo's email?",
+                 "Mes congés de décembre sont-ils validés ?", "Is there a team lunch on Friday?", "Can my team see my leave?", "", None]:
+        assert team_leave.fixed_answer("employee", said) is None, said
 
 if __name__ == "__main__":
     failed = 0

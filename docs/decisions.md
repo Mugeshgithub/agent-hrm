@@ -308,6 +308,14 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Cost:** the tests no longer show the app's own mix of UTC stamps and local dates, which matters only if the server runs outside UTC.
 - **Change it when:** the server runs in a timezone other than UTC.
 
+### 43. An employee asking to see the team's leave gets a fixed answer from code (PR #74, 2026-11-27, issue #73)
+- **Chose:** [team_leave.py](../team_leave.py): for the employee role, a question about the team's (or colleagues') leave gets a fixed text in English or French, before the model: only the manager sees it, they see their own (Time off page). The access evals now check exactly that and fail a reply that points to manager features, a Team page or "the app".
+- **Not chosen:** a prompt rule (not tried, at the user's word); the old check, which passed any reply with "manager" in it.
+- **Why:** on main, 14 of 14 saved French replies fail the new check (6 of 10 pointed to "les fonctionnalités manager", "votre accès manager" or "la section dédiée aux managers"; employees have no Team page). With the fixed answer: French 10/10, English 10/10.
+- **Cost:** a word list (EN, FR); a question worded otherwise goes to the model as before.
+- **Change it when:** employees get a team calendar, or a question about the team's leave is missed.
+
+
 ### 44. No leave type named and it changes the count: the code asks which one before any card (PR #75, 2026-11-28)
 - **Chose:** [leave_type_ask.py](../leave_type_ask.py). Before a card, if the person's last two messages name no kind of leave (or a plain "yes" to this question) and paid and casual leave count the dates differently (a Saturday), the reply is a fixed question in their language and no card is shown.
 - **Not chosen:** a prompt rule (the main prompt stays as it is); always asking which kind (a weekday counts the same either way, so it is booked as before).
