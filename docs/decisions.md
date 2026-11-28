@@ -315,7 +315,6 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Cost:** a word list (EN, FR); a question worded otherwise goes to the model as before.
 - **Change it when:** employees get a team calendar, or a question about the team's leave is missed.
 
-
 ### 44. No leave type named and it changes the count: the code asks which one before any card (PR #75, 2026-11-28)
 - **Chose:** [leave_type_ask.py](../leave_type_ask.py). Before a card, if the person's last two messages name no kind of leave (or a plain "yes" to this question) and paid and casual leave count the dates differently (a Saturday), the reply is a fixed question in their language and no card is shown.
 - **Not chosen:** a prompt rule (the main prompt stays as it is); always asking which kind (a weekday counts the same either way, so it is booked as before).
