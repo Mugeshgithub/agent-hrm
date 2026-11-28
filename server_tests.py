@@ -123,11 +123,25 @@ def rejecting_needs_a_reason():
 @test
 def hr_payslip_views_are_logged():
     c = as_person("H001")
-    before = len(c.get("/api/hr/access-log").json())
+    payslips_only = lambda: [e for e in c.get("/api/hr/access-log").json() if e["what"].startswith("Payslip ")]   # the page also lists other looks
+    before = len(payslips_only())
     assert c.get("/api/hr/payslips/E001/2026-10").status_code == 200
-    log = c.get("/api/hr/access-log").json()
-    assert len(log) == before + 1 and log[0]["viewer_id"] == "H001" and log[0]["emp_id"] == "E001"
+    log = payslips_only()
+    assert len(log) == before + 1 and log[0]["viewer_id"] == "H001" and log[0]["emp_id"] == "E001" and log[0]["what"] == "Payslip 2026-10"
 
+
+@test
+def hr_opening_a_person_page_is_on_the_access_log_with_what_and_where():
+    c = as_person("H001")
+    assert c.get("/api/hr/payslips/E001/2026-10").status_code == 200
+    assert c.get("/api/people/E003").status_code == 200
+    looks = lambda: [e for e in c.get("/api/hr/access-log").json() if e["via"] == "app"]
+    log = looks()
+    assert (log[0]["viewer_id"], log[0]["emp_id"], log[0]["what"]) == ("H001", "E003", "person page: leave, onboarding, documents"), log[0]
+    assert as_person("E001").get("/api/people/E003").status_code == 200 and looks() == log                  # a colleague's look: not logged
+    log = c.get("/api/hr/access-log").json()
+    payslip = next(e for e in log if e["what"].startswith("Payslip "))
+    assert set(payslip) >= {"id", "viewer_name", "employee_name", "emp_id", "what", "via", "viewed_at"}
 
 @test
 def only_hr_sees_balances_in_the_directory():

@@ -31,6 +31,6 @@ def asks_about_a_contract(text):
 
 def nudge(role, user_text, called):
     """What to tell the assistant once, before its reply is shown, or None. `called` is the tools it used in this answer."""
-    if TOOL in called or not roles.allowed(role, TOOL):
+    if TOOL in called or "read_employee_document" in called or not roles.allowed(role, TOOL):   # it read the signed contract itself
         return None
     return CONTRACT_FIRST if asks_about_a_contract(user_text) else None

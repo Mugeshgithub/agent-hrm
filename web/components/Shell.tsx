@@ -36,7 +36,7 @@ function navFor(me: Person, waiting: number, openTickets: number): { title: stri
     { href: "/needs-you", label: "Needs you", icon: CheckSquare, badge: waiting },
     { href: "/inbox", label: "Request inbox", icon: Inbox, badge: openTickets },
     { href: "/recruitment", label: "Recruitment", icon: Briefcase },
-    { href: "/access-log", label: "Payslip access", icon: ShieldCheck },
+    { href: "/access-log", label: "HR access", icon: ShieldCheck },
     { href: "/leave-admin", label: "Leave settings", icon: CalendarCog },
     { href: "/outbox", label: "Outbox", icon: Mail },
   ] });

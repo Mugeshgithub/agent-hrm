@@ -10,7 +10,10 @@ from search_first import _AUTRES, _FR_NAME, _NAME, _OTHERS
 _PAY = r"(?:pay ?slips?|pay stubs?|pay|salar(?:y|ies)|wages?|earnings|net pay|gross pay|bonus(?:es)?)"
 _PAIE = r"(?:fiches? de paie|bulletins? de (?:paie|salaire)|salaires?|paie|r[ée]mun[ée]rations?|primes?)"
 _ID = r"\b[EMH]\d{3}\b"                                   # an employee number, as HR and the app write it: E001, M001, H001
-_WHO = rf"(?:{_OTHERS}|\b{_NAME}|{_ID})"
+# a capitalised word before 's that is not a person: "What's my payslip?", "It's my bonus month" (on main from #80 to #81: the fixed answer)
+_NOT_NAME = (r"(?!(?:What|Who|Where|When|Why|How|That|This|It|There|Here|Let|He|She|Today|Tomorrow|Yesterday|Everyone|Everybody|"
+             r"Nobody|Somebody|Someone|One)\b)")
+_WHO = rf"(?:{_OTHERS}|\b{_NOT_NAME}{_NAME}|{_ID})"
 # a capitalised French month or weekday is a date, not a person: "ma fiche de paie de Novembre"
 _MOIS = (r"(?!(?:Janvier|F[ée]vrier|Mars|Avril|Mai|Juin|Juillet|Ao[ûu]t|Septembre|Octobre|Novembre|D[ée]cembre|Lundi|Mardi|Mercredi|Jeudi|"
          r"Vendredi|Samedi|Dimanche)\b)")

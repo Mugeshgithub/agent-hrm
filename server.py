@@ -44,6 +44,7 @@ import db
 import documents
 import employee_files
 import employees
+import hr_lookup
 import hr_queries
 import jobs
 import leave_admin
@@ -507,6 +508,8 @@ def person_profile(emp_id: str, request: Request):
     reports = [{"id": r["id"], "name": r["name"], "title": r["title"]} for r in hr_queries.team(emp_id)]
     plan = next((p for p in leave_admin.list_plans() if p["id"] == leave_admin.plan_id_of(emp_id)), None)
     if is_hr:
+        # the person page shows HR their leave, onboarding and documents: one logged look (hr_lookup.py), like the assistant's
+        hr_lookup.log(viewer["id"], emp_id, "person page: leave, onboarding, documents", "app")
         return {**person, "reports": reports, "balances": hr_queries.balances(emp_id), "category": employees.category_of(emp_id),
                 "holiday_plan": {"id": plan["id"], "name": plan["name"]} if plan else None}
     # the colleague view: no contract, no balances, no pay, no category

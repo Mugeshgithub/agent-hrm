@@ -304,7 +304,7 @@ def fake_tools():
              "get_pending_requests", "get_team_member_balance", "decide_leave",
              "get_open_tickets", "reply_to_ticket", "search_labour_code", "lookup_colleague", "get_balance_history", "get_holidays",
              "get_needs_attention", "get_my_onboarding", "get_contract_status", "get_my_documents", "read_my_document", "search_collective_agreement",
-             "get_job_pipeline", "escalate_to_hr"]
+             "get_job_pipeline", "escalate_to_hr", "get_employee_documents", "read_employee_document", "get_employee_leave", "get_employee_onboarding"]
     tools = [{"name": n, "description": n, "input_schema": {"type": "object", "properties": {}}}
              for n in names]
     for t in tools:
@@ -321,7 +321,8 @@ def fake_tool_list_matches_the_agent():
 
 
 MANAGER_ONLY = {"get_pending_requests", "get_team_member_balance", "decide_leave"}
-HR_ONLY = {"get_open_tickets", "reply_to_ticket"}
+HR_ONLY = {"get_open_tickets", "reply_to_ticket",
+           "get_employee_documents", "read_employee_document", "get_employee_leave", "get_employee_onboarding"}   # read only, logged (hr_lookup.py)
 STAFF_ONLY = {"get_needs_attention", "get_job_pipeline"}      # the Needs you inbox and the recruitment pipeline: managers and HR, never employees
 
 
@@ -348,7 +349,7 @@ def manager_gets_team_tools_but_not_hr_tools():
 def hr_gets_ticket_tools_but_not_manager_tools():
     names = names_for("hr")
     assert HR_ONLY <= names and not names & MANAGER_ONLY, names
-    assert len(names) == 23 and "get_contract_status" in names and "get_job_pipeline" in names, names
+    assert len(names) == 27 and "get_contract_status" in names and "get_job_pipeline" in names, names
 
 
 @test
@@ -2088,6 +2089,34 @@ def someone_elses_pay_asked_by_an_employee_or_a_manager_gets_the_fixed_answer_in
                  "Est-ce que ma prime de décembre est sur ma fiche de paie ?", "When is payday?", "", None]:
         assert payslip_access.fixed_answer("employee", said) is None, said
     assert "not managers" in payslip_access.ANSWER and "Payslips page" in payslip_access.ANSWER       # the 19 Nov reply sent people to a manager page
+    # "What's" is not a person (#80 refused these to employees until #81)
+    for said in ["What's my payslip for October?", "What's my salary?", "Where's my payslip?", "How's my pay looking?", "It's my bonus month"]:
+        assert payslip_access.fixed_answer("employee", said) is None, said
+
+
+@test
+def someone_elses_documents_leave_or_onboarding_get_the_fixed_answer_and_a_manager_keeps_the_team_view():
+    import others_records as o
+    docs = ["Does Hugo's contract allow remote work?", "Can you show me Hugo's contract and tell me what his notice period is?",
+            "Show me the documents of E002", "What does E002's employment contract say?", "Show me my team's contracts"]
+    docs_fr = ["Que dit le contrat de Hugo sur le télétravail ?", "Puis-je voir les documents d'Emma ?"]
+    leave = ["What's Hugo's leave balance?", "How many days does Hugo have left?"]
+    leave_fr = ["Quel est le solde de congés d'Emma ?"]
+    onboarding_asks = ["How is Lea's onboarding going?"]
+    onboarding_fr = ["Où en est l'intégration de Léa ?"]
+    for said in docs + docs_fr:
+        for role in ("employee", "manager"):
+            assert o.fixed_answer(role, said) == o.ANSWERS["documents"][said in docs_fr], (role, said)
+    for said, kind, french in [(x, "leave", x in leave_fr) for x in leave + leave_fr] + [(x, "onboarding", x in onboarding_fr) for x in onboarding_asks + onboarding_fr]:
+        assert o.fixed_answer("employee", said) == o.ANSWERS[kind][french], said
+        assert o.fixed_answer("manager", said) is None, said           # their reports' balances and Needs you, as before
+    for said in docs + docs_fr + leave + onboarding_asks:
+        assert o.fixed_answer("hr", said) is None and o.fixed_answer("new_hire", said) is None and o.fixed_answer("candidate", said) is None, said
+    for said in ["Does my contract allow remote work?", "What's my leave balance?", "Que dit mon contrat sur le préavis ?", "Is Hugo on leave next week?",
+                 "What documents do I need for onboarding?", "Quel est mon solde de congés de Novembre ?", "Can I see the documents for Monday's meeting?",
+                 "How does onboarding work here?", "Show my files", "Can I get a copy of the employment contract template?", "", None]:
+        assert o.fixed_answer("employee", said) is None, said
+    assert "My documents" in o.ANSWERS["documents"][0] and "Time off page" in o.ANSWERS["leave"][0]
 
 
 @test
@@ -2264,7 +2293,7 @@ def a_change_runs_the_smoke_set_and_its_areas_and_the_full_suite_only_for_the_pr
     assert t.area_of({"name": "booking: x"}) == "leave" and t.area_of({"name": "counts working days correctly"}) == "leave"
     assert t.area_of({"name": "new: x", "area": "law"}) == "law" and t.area_of({"name": "nobody tagged this"}) is None
     assert 20 <= len(t.SMOKE) <= 30 and len(set(t.SMOKE)) == len(t.SMOKE)
-    assert all(t.area_of({"name": n}) for n in list(t.SMOKE) + list(t.QUARANTINE)) and "/issues/76" in "".join(t.QUARANTINE.values())
+    assert all(t.area_of({"name": n}) for n in list(t.SMOKE) + list(t.QUARANTINE)) and all("/issues/" in i for i in t.QUARANTINE.values())
     diff = ("diff --git a/x b/x\n+++ b/agent.py\n@@ -10,0 +11,2 @@\n+a\n+b\n@@ -40 +41 @@\n-c\n+d\n@@ -50,3 +52,0 @@\n"
             "+++ b/README.md\n@@ -1 +1 @@\n")
     assert t.changed_lines(diff) == {"agent.py": [11, 12, 41, 52], "README.md": [1]}

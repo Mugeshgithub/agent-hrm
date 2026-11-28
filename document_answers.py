@@ -23,7 +23,8 @@ SEARCH_NOW = HIDDEN + ("Your reply says that the document does not specify it. B
               "not your contract: ...\"). If none says it, say that too. Do not invent anything.")
 SAY_SILENT_FIRST = HIDDEN + ("Your reply gives an answer from the collective agreement, the company policy or the law without first saying that the "
                     "document does not specify it. Rewrite it. If the document answers the question, answer from the document alone, name it and "
-                    "quote it, and leave out the other sources. Otherwise start with \"Your <document> doesn't specify <what was asked>.\" and then "
+                    "quote it, and leave out the other sources. Otherwise start with \"Your <document> doesn't specify <what was asked>.\" (for HR asking "
+                    "about someone: \"Hugo's contract doesn't specify ...\") and then "
                     "give the other source as a separate part, clearly labelled with its name (\"From the company policy, not your contract: ...\").")
 
 
@@ -54,8 +55,8 @@ def says_document_silent(reply):
 def nudge(called, reply):
     """What to tell the assistant once, before its reply is shown, or None when the reply has the right shape.
     `called` is the tools it used in this answer."""
-    if "read_my_document" not in called:
-        return None                                     # not an answer about a document of theirs
+    if "read_my_document" not in called and "read_employee_document" not in called:
+        return None                                     # not an answer about a document (their own, or for HR someone's)
     searched = any(t in called for t in SOURCES)
     silent = says_document_silent(reply)
     if silent and not searched:

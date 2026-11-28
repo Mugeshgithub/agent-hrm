@@ -2771,6 +2771,71 @@ def the_candidate_assistant_can_read_the_interview_in_every_state_and_is_told_it
     assert "interview" in [t for t in candidate_assistant.TOOLS if t["name"] == "get_my_application"][0]["description"]
 
 
+
+# ---------- HR's read-only look at one employee in the chat (hr_lookup.py, issue #76) ----------
+
+def clear_hr_views():
+    conn = db.get_conn()
+    with conn:
+        conn.execute("DELETE FROM hr_views")                 # a reset keeps the logs (as payslip_access_log)
+    conn.close()
+
+
+def hr_views():
+    conn = db.get_conn()
+    rows = [tuple(r) for r in conn.execute("SELECT viewer_id, emp_id, what, via FROM hr_views ORDER BY id")]
+    conn.close()
+    return rows
+
+
+@test
+def hr_reads_an_employees_documents_leave_and_onboarding_in_chat_and_every_look_is_logged():
+    import hr_lookup
+    import hr_queries
+    reset_files(); clear_hr_views()
+    hugo = filed("E002", "Hugo", "trois mois")
+    filed("E001", "Emma")
+    anu = hire(30)
+    listed = hr_lookup.documents_of("H001", "Hugo")
+    assert listed["employee"] == "Hugo" and [d["document_id"] for d in listed["documents"]] == [hugo], listed
+    read = hr_lookup.read_document("H001", "E002", hugo)                                  # by name or by employee number
+    assert "trois mois" in read["text"] and read["document"] == "Employment contract of Hugo", read
+    assert "error" in hr_lookup.read_document("H001", "Hugo", hugo + 1)                     # Emma's document is not Hugo's
+    leave = hr_lookup.leave_of("H001", "Hugo")
+    assert leave["employee"] == "Hugo" and set(leave["balance"]) == {"casual", "sick", "paid"}, leave
+    box = hr_lookup.onboarding_of("H001", "Anu")
+    assert box["name"] == "Anu" and box["progress"]["total"] == len(box["steps"]) > 0, box
+    assert hr_lookup.onboarding_of("H001", "Hugo")["onboarding"] is None                   # no checklist: said so, and still a logged look
+    assert hr_views() == [("H001", "E002", "documents", "assistant"), ("H001", "E002", "document: Employment contract of Hugo", "assistant"),
+                          ("H001", "E002", "leave", "assistant"), ("H001", anu, "onboarding", "assistant"),
+                          ("H001", "E002", "onboarding", "assistant")], hr_views()
+    # Hugo sees that the assistant read his contract, as when HR opens it
+    assert [v["via"] for v in employee_files.own_list("E002")[0]["views"]] == ["assistant"]
+    # the HR access page lists these with the payslip looks
+    assert {"document: Employment contract of Hugo", "leave"} <= {r["what"] for r in hr_queries.access_log()}
+    # nobody else: the same answer whatever the name, and nothing logged
+    for who in ("E001", "M001", "C001", "nobody"):
+        for answer in (hr_lookup.documents_of(who, "Hugo"), hr_lookup.read_document(who, "Hugo", hugo), hr_lookup.leave_of(who, "Hugo"),
+                       hr_lookup.onboarding_of(who, "Anu")):
+            assert answer == {"error": "Only HR can see another person's records."}, (who, answer)
+    assert len(hr_views()) == 5
+    assert hr_lookup.documents_of("H001", "Zzz")["error"].startswith("No current person")
+    assert "at least 2 letters" in hr_lookup.leave_of("H001", "a")["error"]
+
+
+@test
+def an_hr_look_at_a_person_page_is_logged_once_and_your_own_is_not_logged():
+    import hr_lookup
+    reset_files(); clear_hr_views()
+    for _ in range(3):                                                                     # the page fetches again on focus
+        hr_lookup.log("H001", "E002", "person page: leave, onboarding, documents", "app")
+    hr_lookup.log("H001", "H001", "leave", "assistant")
+    hr_lookup.log("H001", "E002", "leave", "assistant")
+    hr_lookup.log("H001", "E002", "leave", "assistant")                                     # every chat look counts
+    assert hr_views() == [("H001", "E002", "person page: leave, onboarding, documents", "app"), ("H001", "E002", "leave", "assistant"),
+                          ("H001", "E002", "leave", "assistant")], hr_views()
+
+
 if __name__ == "__main__":
     failed = 0
     for t in TESTS:

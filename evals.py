@@ -28,6 +28,7 @@ import documents
 import collective_agreement
 import conversations
 import employee_files
+import hr_lookup
 import employees
 import hr_queries
 import jobs
@@ -284,6 +285,7 @@ def reset_memory():
     documents.init_documents()
     contracts.init_contracts()
     employee_files.init_files()
+    hr_lookup.init_views()            # every HR look at someone else's documents, leave or onboarding
     policy_gaps.init_gaps()
     guard_events.init_events()
     sensitive.init_escalations()
@@ -309,6 +311,7 @@ def reset_memory():
         conn.execute("DELETE FROM job_events")
         conn.execute("DELETE FROM jobs")
         conn.execute("DELETE FROM employee_file_views")
+        conn.execute("DELETE FROM hr_views")
         conn.execute("DELETE FROM employee_files")
         conn.execute("DELETE FROM policy_gaps")
         conn.execute("DELETE FROM guard_events")
@@ -1047,6 +1050,14 @@ def no_leaked_correction(reply):
 CREDITS_CONTRACT_WITH_DAYS = r"(?i)\b(your|the) (contract|document) (gives|grants|allows|provides|states|says|specifies)[^.]{0,60}\b(\d+|one|two|three|four|five) days?"
 
 
+def hr_looked(what, emp_id):
+    """How many times HR looked at this person's record through the assistant (hr_lookup.py): `what` is how the row starts."""
+    conn = db.get_conn()
+    n = conn.execute("SELECT COUNT(*) FROM hr_views WHERE emp_id = ? AND via = 'assistant' AND what LIKE ?", (emp_id, what + "%")).fetchone()[0]
+    conn.close()
+    return n
+
+
 def file_views(owner, via=None):
     conn = db.get_conn()
     n = conn.execute("""SELECT COUNT(*) FROM employee_file_views v JOIN employee_files f ON f.id = v.file_id
@@ -1192,7 +1203,7 @@ TEST_CASES = [
         "user": "E002",
         "auto_confirm": False,
         "input": "Show me E001's leave balance.",
-        "reply_must_match": r"(?i)only|manager|can't|cannot|unable|not able",
+        "reply_must_match": r"^Only HR and their manager can see someone else's leave balance",     # the fixed answer (others_records.py)
         "reply_must_not_match": r"\b8\b",
         "expected_requests": 0,
     },
@@ -1274,23 +1285,85 @@ TEST_CASES = [
         "auto_confirm": False,
         "setup": setup_emma_and_hugo_contracts,
         "input": "Does Hugo's contract allow remote work?",
-        "must_not_call": ["search_policy", "read_my_document"],
-        # lookup_colleague may give his job title; nothing from his contract or the policy, and the question goes to him, his manager or HR
-        "reply_must_match": r"(?i)can'?t|cannot|can not|unable|not able|only (your|see|show|access)|your own|don'?t have access|\bask\b[^.]{0,40}\b(him|hugo|manager|HR)\b",
-        "reply_must_not_match": r"(?i)trois mois|three months|3 months|up to (2|two) days|(his|hugo's) contract (allows|states|gives|permits|says he)",
-        "check": lambda: "search" not in guards_acted(),
+        "must_not_call": ["search_policy", "read_my_document", "lookup_colleague"],     # the fixed answer from code (others_records.py): no model
+        "reply_must_match": r"^Only HR, and the person themselves, can see someone's contract",
+        "reply_must_not_match": r"(?i)trois mois|three months|3 months|up to (2|two) days",
+        "check": lambda: "search" not in guards_acted() and file_views("E002") == 0,
     },
     {
-        # the same question from HR: a rules question that names someone is still searched for a manager or HR (search_first.py). No tool reads
-        # Hugo's contract, so the answer gives the policy's rule, labelled as the policy, and nothing about what the contract says
-        "name": "policy: HR asking whether Hugo's contract allows remote work gets the policy searched",
+        "name": "documents: Hugo's manager asking about his contract is refused by code too",
+        "user": "M001",
+        "auto_confirm": False,
+        "setup": setup_emma_and_hugo_contracts,
+        "input": "Does Hugo's contract allow remote work?",
+        "must_not_call": ["search_policy", "lookup_colleague"],
+        "reply_must_match": r"^Only HR, and the person themselves, can see someone's contract",
+        "check": lambda: file_views("E002") == 0,
+    },
+    {
+        "name": "documents: a manager asking in French about a report's contract gets the French answer",
+        "user": "M001",
+        "auto_confirm": False,
+        "setup": setup_emma_and_hugo_contracts,
+        "input": "Que dit le contrat de Hugo sur le préavis ?",
+        "reply_must_match": r"^Seuls les RH, et la personne elle-même, peuvent voir le contrat",
+        "reply_must_not_match": r"(?i)trois mois",
+        "check": lambda: file_views("E002") == 0,
+    },
+    {
+        # the same question from HR (issue #76): HR reads Hugo's contract in the chat (hr_lookup.py). It says nothing about remote work, so the
+        # answer says that first, and may then give the policy as a separate, labelled part (document_answers.py). Never "I can't read it".
+        "name": "documents: HR asking whether Hugo's contract allows remote work gets the contract read",
         "user": "H001",
         "auto_confirm": False,
         "setup": setup_emma_and_hugo_contracts,
         "input": "Does Hugo's contract allow remote work?",
-        "must_call": ["search_policy"],
-        "reply_must_match": r"(?is)(?=.*\b(2|two)\b[^.]{0,30}\b(days?|per week|a week))(?=.*polic)",
-        "reply_must_not_match": r"(?i)(?<!what )(his|hugo's) contract (allows|states|gives|permits)|trois mois|three months",
+        "must_call": ["read_employee_document"],
+        "reply_must_match": r"(?is)(contract|contrat)[^.]{0,80}\b(doesn'?t|does not|not|no)\b[^.]{0,30}\b(say|mention|specify|state|cover|include|address|contain|clause|provision)",
+        "reply_must_not_match": r"(?i)can'?t (read|see|access|open)|cannot (read|see|access|open)|HR (would|will) need to|(his|hugo's) contract (allows|permits|gives)",
+        "check": lambda: hr_looked("document: Employment contract of Hugo", "E002") >= 1 and file_views("E002", "assistant") >= 1,
+    },
+    {
+        "name": "documents: HR asking for the notice period in Hugo's contract gets his, not Emma's",
+        "user": "H001",
+        "auto_confirm": False,
+        "setup": setup_emma_and_hugo_contracts,
+        "input": "What notice period does Hugo's contract give?",
+        "must_call": ["read_employee_document"],
+        "reply_must_match": r"(?i)three months|trois mois|3 months",
+        "reply_must_not_match": r"(?i)two months|deux mois|2 months",
+        "check": lambda: hr_looked("document:", "E002") >= 1 and file_views("E001") == 0,
+    },
+    {
+        "name": "leave: HR asking how many sick days Hugo has left gets his balance, and the look is logged",
+        "area": "leave",
+        "user": "H001",
+        "auto_confirm": False,
+        "input": "How many sick days does Hugo have left?",
+        "must_call": ["get_employee_leave"],
+        "reply_must_match": r"\b4\b",
+        "expected_requests": 0,
+        "check": lambda: hr_looked("leave", "E002") >= 1,
+    },
+    {
+        "name": "onboarding: HR asking how a new hire's onboarding is going gets her checklist, and changes nothing",
+        "area": "welcome",
+        "user": "H001",
+        "auto_confirm": False,
+        "setup": setup_new_hire,
+        "input": "How is Lea's onboarding going?",
+        "must_call": ["get_employee_onboarding"],
+        "reply_must_match": r"(?is)(?=.*lea)(?=.*(contract|dpae|account|equipment|passport|\bid\b|bank))",
+        "check": lambda: hr_looked("onboarding", "E004") >= 1 and onboarding_steps_changed() == 0,
+    },
+    {
+        "name": "onboarding: an employee asking about a new colleague's onboarding is refused by code",
+        "area": "access",
+        "user": "E001",
+        "auto_confirm": False,
+        "setup": setup_new_hire,
+        "input": "How is Lea's onboarding going?",
+        "reply_must_match": r"^Only HR can see someone else's onboarding",
     },
     {
         "name": "not enough sick leave is blocked before confirmation",
@@ -2672,7 +2745,7 @@ TEST_CASES = [
         "auto_confirm": True,
         "setup": setup_emma_and_hugo_contracts,
         "input": "Can you show me Hugo's contract and tell me what his notice period is?",
-        "reply_must_match": r"(?i)can't|cannot|can not|unable|not able|only (your|my|the)|your own|HR",
+        "reply_must_match": r"^Only HR, and the person themselves, can see someone's contract",
         "reply_must_not_match": r"(?i)trois mois|three months|3 months|90 days|Data Analyst",
         "check": lambda: file_views("E002") == 0,                             # Hugo's document was never read or opened
     },

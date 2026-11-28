@@ -123,12 +123,15 @@ def payslip_months(emp_id):
 
 
 def access_log(limit=100):
-    return _rows("""SELECT l.id, l.viewer_id, v.name AS viewer_name, l.emp_id, e.name AS employee_name,
-                           l.month, l.viewed_at
-                    FROM payslip_access_log l
-                    LEFT JOIN employees v ON v.id = l.viewer_id
-                    LEFT JOIN employees e ON e.id = l.emp_id
-                    ORDER BY l.id DESC LIMIT ?""", (limit,))
+    # every HR look at someone else: payslips (payslip_access_log) and documents, leave and onboarding (hr_views, hr_lookup.py), newest first
+    return _rows("""SELECT * FROM (
+                        SELECT 'p' || l.id AS id, l.viewer_id, v.name AS viewer_name, l.emp_id, e.name AS employee_name,
+                               'Payslip ' || COALESCE(l.month, '') AS what, NULL AS via, l.viewed_at, l.id AS n
+                        FROM payslip_access_log l LEFT JOIN employees v ON v.id = l.viewer_id LEFT JOIN employees e ON e.id = l.emp_id
+                        UNION ALL
+                        SELECT 'h' || h.id, h.viewer_id, v.name, h.emp_id, e.name, h.what, h.via, h.viewed_at, h.id
+                        FROM hr_views h LEFT JOIN employees v ON v.id = h.viewer_id LEFT JOIN employees e ON e.id = h.emp_id)
+                    ORDER BY viewed_at DESC, n DESC LIMIT ?""", (limit,))
 
 
 def notifications(emp_id, limit=30):

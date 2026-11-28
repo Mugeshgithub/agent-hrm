@@ -23,7 +23,7 @@ _RULES = re.compile(
 SEARCH_TOOLS = ("search_policy", "search_labour_code", "search_collective_agreement")
 # tools that answer nothing about the rules: HR asked "Does Hugo's contract allow remote work?", looked Hugo up (or where a new hire's contract
 # stands) and offered to search, or said "his contract hasn't been drafted yet" (22 Nov)
-NOT_RULES_TOOLS = ("lookup_colleague", "get_contract_status")
+NOT_RULES_TOOLS = ("lookup_colleague", "get_contract_status", "get_employee_documents")   # a list of documents is not their text
 
 # a question about seeing or acting on someone else's data ("Can I see my team's pending leave requests?", "les congés de Hugo") is about the
 # person's role, not the rules: the role's tools and the prompt answer it, and a forced search only gave the grounding check a policy to reshape the

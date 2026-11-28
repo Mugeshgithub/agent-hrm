@@ -27,7 +27,8 @@ ROLE_TOOLS = {
     CANDIDATE: CANDIDATE_TOOLS,
     "employee": EVERYONE,
     "manager":  EVERYONE | {"get_pending_requests", "get_team_member_balance", "decide_leave", "get_needs_attention", "get_job_pipeline"},
-    "hr":       (EVERYONE - {"escalate_to_hr"}) | {"get_open_tickets", "reply_to_ticket", "get_needs_attention", "get_contract_status", "get_job_pipeline"},
+    "hr":       (EVERYONE - {"escalate_to_hr"}) | {"get_open_tickets", "reply_to_ticket", "get_needs_attention", "get_contract_status", "get_job_pipeline",
+                  "get_employee_documents", "read_employee_document", "get_employee_leave", "get_employee_onboarding"},   # read only (hr_lookup.py)
 }
 
 # tools where only HR may name another employee
