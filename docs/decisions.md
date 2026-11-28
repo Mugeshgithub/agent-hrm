@@ -6,7 +6,6 @@ Entries marked *backfilled* were written afterwards from the code, the git histo
 ## Open items
 Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Grounding check: "decided on a case-by-case basis" is caught 2 to 4 times in 10** (grounding_tests.py, 22 Nov; 3/10 on main before #63). An invented basis for the manager's decision can reach the person. See entry 29.
-- **Eval "policy: HR asking whether Hugo's contract allows remote work gets the policy searched" needed a retry** in #68's full run (22 Nov). Not looked at yet.
 - **Eval "booking: after a Saturday was offered anyway, 'book it' still shows no card and creates nothing" needed a retry** in #68's full run (22 Nov); it failed on main twice on 13 Nov too (the old paid-leave Saturday flake).
 - **French leave types (congés payés, RTT, no sick balance) are not modelled.** Touches the balance columns, leave rules, about 10 web files and most tests; about 2-3 PRs, more for real RTT accrual. The French demo uses paid leave only for now (23 Nov).
 - **Test that CV text stays out of Langfuse against a live Langfuse before real candidate data.** The summary call is wrapped in `tracing.private_call()` and its trace keeps no input or output (entry 35), checked only by reading the installed instrumentation's source.
@@ -350,3 +349,10 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Change it when:** the app has a server (run sync.py from its scheduler and `schedule.py remove`), or HR wants managers to see their team's pay.
 - **Measured:** "restrictions" eval main 0/5, this PR 5/5; payslip evals 8/8; the fpdf CV accepted.
 
+### 49. HR reads an employee's documents, leave and onboarding in chat, read only and logged (PR #81, 2026-11-28)
+- **Chose:** four HR-only read tools ([hr_lookup.py](../hr_lookup.py)): a person's documents and their text, leave balance and history, onboarding checklist. Every HR look, in chat or on the person page, goes in `hr_views` and shows on the HR access page with the payslip looks. An employee asking about someone else's documents, leave balance or onboarding, or a manager about anyone's documents or a non-report's leave or onboarding, gets a fixed answer from code ([others_records.py](../others_records.py)); a manager keeps their team's balances and Needs you.
+- **Not chosen:** actions in chat (adding, editing, deleting stay on the pages). The main prompt gets no new rule; one sentence moved (agreed 28 Nov): "If an employee asks about another person's leave balance, refuse immediately" went from the shared prompt to the employee rules (HR sick days was 0/2 in CI; the likely cause, not proven).
+- **Why:** issue #76: HR asked "Does Hugo's contract allow remote work?" and was told "I can't read Hugo's contract, HR would need to open it in the app". Found on the way: "What's my payslip?" got #80's "only HR" answer ("What's" read as a name); fixed in [payslip_access.py](../payslip_access.py).
+- **Cost:** the same page look within 10 minutes is one row; a chat look is one row each time. A question worded otherwise goes to the model, which cannot leak it: the lookups are HR's only and the team tool returns the signed-in manager's own reports (unit tests call both directly).
+- **Change it when:** HR wants to act from the chat (then a confirm card, as for leave), or managers should see their reports' documents.
+- **Measured:** the Hugo remote-work eval 5/5 (main 4/5, #76); HR sick days 0/2 in CI before the move, 5/5 after; the other new or changed evals 1/1 each. The 3 evals retried in CI: 88/90 here, 86/90 on main.

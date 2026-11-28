@@ -107,7 +107,7 @@ SMOKE = [
 # ---------- quarantine: runs, is reported, never fails a run ----------
 
 QUARANTINE = {
-    "policy: HR asking whether Hugo's contract allows remote work gets the policy searched": f"{REPO}/issues/76",
+    # empty: "HR asking whether Hugo's contract allows remote work" (#76) was fixed by HR reading the contract (hr_lookup.py) and counts again
 }
 
 # ---------- what a change runs ----------
@@ -124,7 +124,8 @@ FILE_AREAS = {
     "leave_type_ask.py": {"leave"},
     "date_check.py": {"dates", "leave"}, "named_days.py": {"dates", "leave"}, "app_clock.py": {"dates", "leave"},
     "number_guard.py": {"numbers"},
-    "roles.py": {"access"}, "tool_guard.py": {"access"}, "team_leave.py": {"access"}, "payslip_access.py": {"access", "documents"}, "accounts.py": {"access"}, "employees.py": {"access"},
+    "roles.py": {"access"}, "tool_guard.py": {"access"}, "team_leave.py": {"access"}, "payslip_access.py": {"access", "documents"}, "others_records.py": {"access", "documents"},
+    "hr_lookup.py": {"access", "documents", "leave", "welcome"}, "accounts.py": {"access"}, "employees.py": {"access"},
     "policy.py": {"policy"}, "policy_store.py": {"policy"}, "search_first.py": {"policy"}, "policy_gaps.py": {"policy"},
     "policy_grounding.py": {"policy", "documents"}, "collective_agreement.py": {"policy"}, "hr_policy.md": {"policy"},
     "sensitive.py": {"sensitive"},
@@ -153,6 +154,7 @@ TOOL_AREAS = {
     "get_pending_requests": "leave", "decide_leave": "leave", "cancel_leave": "leave", "get_holidays": "leave",
     "get_balance_history": "leave", "get_team_member_balance": "access", "lookup_colleague": "access",
     "get_my_documents": "documents", "read_my_document": "documents", "get_contract_status": "documents",
+    "get_employee_documents": "documents", "read_employee_document": "documents", "get_employee_leave": "leave", "get_employee_onboarding": "welcome",
     "get_payslip": "documents", "compare_payslips": "documents", "get_pay_summary": "documents",
     "get_my_onboarding": "welcome", "get_needs_attention": "inbox", "get_job_pipeline": "recruitment",
     "search_policy": "policy", "search_collective_agreement": "policy", "create_hr_ticket": "policy", "get_my_tickets": "policy",

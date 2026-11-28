@@ -348,7 +348,7 @@ def nudge(called, reply):
     reply = str(reply or "")
     if says_agreement_silent(reply) and not later and not CITES_ARTICLE.search(reply):
         return SEARCH_ON
-    if later and not MENTIONS.search(reply) and (FROM_POLICY_OR_LAW.search(reply) or "read_my_document" not in called):
+    if later and not MENTIONS.search(reply) and (FROM_POLICY_OR_LAW.search(reply) or not {"read_my_document", "read_employee_document"} & set(called)):
         return SAY_AGREEMENT_SILENT                    # the policy or the law answered, and not a word about the agreement it searched first
     return None
 

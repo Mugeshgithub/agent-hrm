@@ -546,6 +546,8 @@ def status_for_assistant(hr_id, name):
     if len(found["people"]) > 1:
         return {"several": [p["name"] for p in found["people"]], "message": "Several people match: which one?"}
     emp_id = found["people"][0]["id"]
+    import hr_lookup
+    hr_lookup.log(hr_id, emp_id, "contract status", "assistant")
     view = hr_view(hr_id, emp_id)
     base = {"employee": found["people"][0]["name"],
             "how_a_contract_leaves_the_app": "The app never sends a contract. It leaves only as a PDF that HR downloads after the "

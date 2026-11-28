@@ -123,10 +123,70 @@ def rejecting_needs_a_reason():
 @test
 def hr_payslip_views_are_logged():
     c = as_person("H001")
-    before = len(c.get("/api/hr/access-log").json())
+    payslips_only = lambda: [e for e in c.get("/api/hr/access-log").json() if e["what"].startswith("Payslip ")]   # the page also lists other looks
+    before = len(payslips_only())
     assert c.get("/api/hr/payslips/E001/2026-10").status_code == 200
+    log = payslips_only()
+    assert len(log) == before + 1 and log[0]["viewer_id"] == "H001" and log[0]["emp_id"] == "E001" and log[0]["what"] == "Payslip 2026-10"
+
+
+@test
+def hr_opening_a_person_page_is_on_the_access_log_with_what_and_where():
+    c = as_person("H001")
+    assert c.get("/api/hr/payslips/E001/2026-10").status_code == 200
+    assert c.get("/api/people/E003").status_code == 200
+    looks = lambda: [e for e in c.get("/api/hr/access-log").json() if e["via"] == "app"]
+    log = looks()
+    assert (log[0]["viewer_id"], log[0]["emp_id"], log[0]["what"]) == ("H001", "E003", "person page: balances"), log[0]
+    assert as_person("E001").get("/api/people/E003").status_code == 200 and looks() == log                  # a colleague's look: not logged
     log = c.get("/api/hr/access-log").json()
-    assert len(log) == before + 1 and log[0]["viewer_id"] == "H001" and log[0]["emp_id"] == "E001"
+    payslip = next(e for e in log if e["what"].startswith("Payslip "))
+    assert set(payslip) >= {"id", "viewer_name", "employee_name", "emp_id", "what", "via", "viewed_at"}
+
+@test
+def every_page_look_by_hr_is_recorded_and_nobody_elses_is():
+    import contracts
+    emp_id = "E003"
+    hr = as_person("H001")
+
+    def rows():
+        conn = db.get_conn()
+        got = [tuple(r) for r in conn.execute("SELECT viewer_id, emp_id, what, via FROM hr_views ORDER BY id")]
+        conn.close()
+        return got
+
+    def clear():
+        conn = db.get_conn()
+        with conn:
+            conn.execute("DELETE FROM hr_views")
+        conn.close()
+    pages = [(f"/api/people/{emp_id}", emp_id, "person page: balances"), ("/api/people", "all", "people list: everyone's balances"),
+             (f"/api/people/{emp_id}/history", emp_id, "change history"), (f"/api/hr/people/{emp_id}/documents", emp_id, "new-hire documents"),
+             (f"/api/hr/people/{emp_id}/files", emp_id, "documents"), (f"/api/hr/people/{emp_id}/onboarding", emp_id, "onboarding"),
+             (f"/api/hr/people/{emp_id}/contract", emp_id, "contract"), (f"/api/hr/people/{emp_id}/leave-history", emp_id, "leave")]
+    for path, whose, what in pages:
+        clear()
+        assert hr.get(path).status_code == 200, path
+        assert rows() == [("H001", whose, what, "app")], (path, rows())
+        assert hr.get(path).status_code == 200 and len(rows()) == 1, path                       # again within 10 minutes: one look
+        conn = db.get_conn()
+        with conn:
+            conn.execute("UPDATE hr_views SET viewed_at = datetime('now', '-11 minutes')")
+        conn.close()
+        assert hr.get(path).status_code == 200 and len(rows()) == 2, path                       # later: another look
+    clear()
+    real = contracts.preview, contracts._draft                                                  # the page's own log call, whatever the contract
+    contracts.preview, contracts._draft = (lambda viewer, draft: {"id": draft}), (lambda draft: {"emp_id": emp_id})
+    try:
+        assert hr.get("/api/contracts/1/preview").status_code == 200 and rows() == [("H001", emp_id, "contract preview", "app")], rows()
+        assert as_person("M001").get("/api/contracts/1/preview").status_code == 200 and len(rows()) == 1
+    finally:
+        contracts.preview, contracts._draft = real
+    clear()
+    for who in ("E001", "M001"):
+        for path, _, _ in pages:
+            as_person(who).get(path)                                                            # refused, or the colleague view
+    assert rows() == [], rows()
 
 
 @test

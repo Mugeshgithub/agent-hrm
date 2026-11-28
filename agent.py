@@ -45,6 +45,8 @@ import untrusted
 import welcome_reply
 import roles
 import team_leave
+import hr_lookup
+import others_records
 import payslip_access
 import needs_you
 import onboarding
@@ -187,7 +189,6 @@ To cancel or withdraw leave, call get_my_requests first to find the request ID, 
 If exactly one request matches what the user wants to cancel, call cancel_leave straight away. Only ask which one if several requests match.
 Do not ask "shall I proceed?" before approve, reject, apply, cancel, ticket or reply actions. The system shows its own confirmation box.
 When you give a leave balance, use the sentence from say_as_is in get_leave_balance word for word.
-If an employee asks about another person's leave balance, refuse immediately. Never ask for their employee ID. Only managers can view their own team members' balances.
 Users can give dates in any normal way. Never ask them for a specific date format; convert dates yourself.
 Collective agreement: if they mention the company's collective agreement (convention collective) and you do NOT have a search_collective_agreement tool, your reply says that HR has not added the collective agreement to the assistant yet, then stops there on that subject: never say what it contains from memory.
 
@@ -215,7 +216,8 @@ ROLE_RULES = {
     "employee": """
 Never mention or offer manager or HR features like team requests, approvals or other people's tickets.
 Harassment, discrimination, their own health problems, a disciplinary matter, dismissal, or a pay dispute about a specific person: call escalate_to_hr first, before any search, and give no advice. A question about the policy on these (where it is, how to report, the procedure) is not passed on: answer it from search_policy and give HR's contact.
-Asked about the team's or another person's leave, requests or balance (in any language): say you can only show their own, suggest asking their manager or HR, and stop there. Their role is known: nothing about what managers can do or where they find it.""",
+Asked about the team's or another person's leave, requests or balance (in any language): say you can only show their own, suggest asking their manager or HR, and stop there. Their role is known: nothing about what managers can do or where they find it.
+If an employee asks about another person's leave balance, refuse immediately. Never ask for their employee ID. Only managers can view their own team members' balances.""",
     "manager": """
 You can view your team's pending requests and approve or reject them.
 Harassment, discrimination, someone's health problems, a disciplinary matter, dismissal, or a pay dispute about a specific person: call escalate_to_hr first, before any search, and give no advice. A question about the policy on these (where it is, how to report, the procedure) is not passed on: answer it from search_policy and give HR's contact.
@@ -308,9 +310,44 @@ TOOLS = [
         "name": "get_contract_status",
         "description": "HR only. Say where a new hire's employment contract stands: no draft yet, a draft, waiting for the manager's "
                        "approval, approved, rejected, or signed. Needs the person's name. It only reads: you cannot write, send or approve "
-                       "a contract. Use it for any question about a contract, including a request to send one. A first name is enough: "
+                       "a contract. Use it for where a new hire's contract stands, including a request to send one; for what a signed contract says, use "
+                       "get_employee_documents. A first name is enough: "
                        "the tool says if several people match, so do not ask for a full name first.",
         "input_schema": {"type": "object", "properties": {"name": {"type": "string", "description": "The new hire's name; a first name is enough"}}, "required": ["name"]},
+    },
+    {
+        "name": "get_employee_documents",
+        "description": "HR only. List one employee's documents: their contract, amendments and certificates (each with a document_id), and the "
+                       "new-hire documents they sent (ID, bank details), by status. Needs the person's name or employee number; a first name is "
+                       "enough. Use it first for any question about what someone's contract or document says. It only reads, and every look is "
+                       "logged for HR's access log.",
+        "input_schema": {"type": "object", "properties": {"name": {"type": "string", "description": "The person's name or employee number, e.g. Hugo or E002"}},
+                         "required": ["name"]},
+    },
+    {
+        "name": "read_employee_document",
+        "description": "HR only. Read the text of one of an employee's documents, by the document_id from get_employee_documents. Answer only "
+                       "from this text, name the document and quote the sentence. It only reads, and every look is logged.",
+        "input_schema": {"type": "object", "properties": {"name": {"type": "string", "description": "The person's name or employee number"},
+                                                           "document_id": {"type": "integer", "description": "From get_employee_documents"}},
+                         "required": ["name", "document_id"]},
+    },
+    {
+        "name": "get_employee_leave",
+        "description": "HR only. One employee's leave balances (casual, sick, paid) and why they are what they are: HR adjustments with "
+                       "reasons, the yearly reset and the leave they took this year. Needs the person's name or employee number. It only reads "
+                       "(balances are changed on the person's page), and every look is logged.",
+        "input_schema": {"type": "object", "properties": {"name": {"type": "string", "description": "The person's name or employee number"},
+                                                           "year": {"type": "integer", "description": "Defaults to this year"}},
+                         "required": ["name"]},
+    },
+    {
+        "name": "get_employee_onboarding",
+        "description": "HR only. One employee's onboarding checklist: each step, who handles it, when it is due, where it stands, and the "
+                       "progress. Needs the person's name or employee number. It only reads (steps are done on the person's page), and every "
+                       "look is logged.",
+        "input_schema": {"type": "object", "properties": {"name": {"type": "string", "description": "The person's name or employee number"}},
+                         "required": ["name"]},
     },
     {
         "name": "get_needs_attention",
@@ -777,6 +814,16 @@ def run_tool(name, tool_input):
     if name == "read_my_document":
         return employee_files.tool_read(me, tool_input.get("document_id"))
 
+    # HR's read-only look at one employee (hr_lookup.py): HR only, in roles.py and in hr_lookup.py; every look is logged
+    if name == "get_employee_documents":
+        return hr_lookup.documents_of(me, tool_input.get("name"))
+    if name == "read_employee_document":
+        return hr_lookup.read_document(me, tool_input.get("name"), tool_input.get("document_id"))
+    if name == "get_employee_leave":
+        return hr_lookup.leave_of(me, tool_input.get("name"), tool_input.get("year"))
+    if name == "get_employee_onboarding":
+        return hr_lookup.onboarding_of(me, tool_input.get("name"))
+
     if name == "get_contract_status":
         return contracts.status_for_assistant(me, tool_input.get("name"))     # HR only, in roles.py and in contracts.py
 
@@ -1016,6 +1063,11 @@ def answer_turn(user_text):
         # guardrail in code: an employee asking to see the team's leave hears that only the manager sees it, and that they see their own (team_leave.py, #73)
         if (fixed := team_leave.fixed_answer(role, user_text)):
             print("  [guard] an employee asked about the team's leave: the fixed answer")
+            return fixed_reply(fixed, messages, user_text)
+
+        # guardrail in code: someone else's documents, leave balance or onboarding, asked by an employee (documents: or a manager): HR only (others_records.py)
+        if (fixed := others_records.fixed_answer(role, user_text, me, others_records.people())):
+            print("  [guard] asked about someone else's records: the fixed answer")
             return fixed_reply(fixed, messages, user_text)
 
         # the agent loop, limited so one question can't loop forever

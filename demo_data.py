@@ -21,6 +21,7 @@ import accounts
 import conversations
 import documents
 import employee_files
+import hr_lookup
 import guard_events
 import sensitive
 import job_locks
@@ -56,6 +57,7 @@ def init_all(reset=False):
     contracts.init_contracts()
     checkins.init_checkins()
     employee_files.init_files()
+    hr_lookup.init_views()            # every HR look at someone else's documents, leave or onboarding
     policy_gaps.init_gaps()
     guard_events.init_events()
     sensitive.init_escalations()
