@@ -87,6 +87,15 @@ def balances_count_pending_days():
 
 
 @test
+def the_time_off_page_and_the_dashboard_say_the_balance_in_the_assistants_words():
+    import tools
+    c = as_person("E001")
+    leave, home = c.get("/api/leave").json()["balances"], c.get("/api/home").json()["balances"]
+    for kind, b in leave.items():
+        assert b["words"] == tools.balance_words(kind, b["balance"], b["pending"])[1] == home[kind]["words"], kind
+
+
+@test
 def leave_request_follows_the_same_rules_as_the_agent():
     c = as_person("E003")                       # Clara has 0 casual days
     r = c.post("/api/leave", json={"leave_type": "casual", "start_date": "2027-03-01", "end_date": "2027-03-01"})

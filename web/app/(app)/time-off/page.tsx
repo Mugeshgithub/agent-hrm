@@ -46,11 +46,10 @@ export default function TimeOff() {
           <div className="grid md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-rule">
           {(["casual", "sick", "paid"] as const).map((t) => (
             <div key={t} className="p-5">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                <p className="font-medium">{leaveLabel(t)}</p>
-                <p className="text-sm text-ink-soft">{data.balances[t].balance} on balance, {data.balances[t].pending} waiting</p>
-              </div>
-              <p className="mt-1"><span className="text-xl font-semibold">{data.balances[t].available}</span><span className="ml-1.5 text-ink-soft">available to request</span></p>
+              <p className="font-medium">{leaveLabel(t)}</p>
+              {/* the same sentence as the dashboard and the assistant (tools.balance_words): "1 day available (2 total, 1 waiting for approval)" */}
+              <p className="mt-1"><span className="text-xl font-semibold">{data.balances[t].available}</span>
+                <span className="ml-1.5 text-ink-soft">{data.balances[t].words ?? `${data.balances[t].available === 1 ? "day" : "days"} available`}</span></p>
               <div className="mt-3"><DayTiles balance={data.balances[t]} booked={booked(t)} /></div>
             </div>
           ))}
