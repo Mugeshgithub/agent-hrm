@@ -45,7 +45,11 @@ STAGE_TEXT = {
 }
 # a PDF that carries a script, a launch action or an attachment is refused: a person opens it. A plain check, not a virus scan.
 # A marker counts only as a whole PDF name: "/AA << ... >>" is an action, "/AAAAAA+Arial" is the tag every exporter puts on an embedded font.
-ACTIVE_CONTENT = re.compile(rb"/(?:JavaScript|JS|Launch|OpenAction|EmbeddedFile|RichMedia|AA)(?=[\s\x00/<>\[\]()%{}]|$)")
+ACTIVE_CONTENT = re.compile(rb"/(?:JavaScript|JS|Launch|EmbeddedFile|RichMedia|AA)(?=[\s\x00/<>\[\]()%{}]|$)")
+# /OpenAction is refused unless it only says which page to show, and how: "/OpenAction [3 0 R /FitH null]", which fpdf, LibreOffice and
+# other exporters write on plain CVs (refused before 28 Nov 2026). "/OpenAction 7 0 R" points to an object that may be an action: refused.
+OPEN_ACTION = re.compile(rb"/OpenAction(?=[\s\x00/<>\[\]()%{}]|$)")
+VIEW_ONLY = re.compile(rb"/OpenAction\s*\[\s*\d+(?:\s+\d+\s+R)?\s*/(?:XYZ|FitBH|FitBV|FitB|FitH|FitV|FitR|Fit)(?:\s+(?:-?\d+(?:\.\d+)?|-?\.\d+|null))*\s*\]")
 STREAM_START = re.compile(rb">>\s*stream\r?\n")
 
 
@@ -128,7 +132,8 @@ def check_cv(data):
         return "Your CV must be a PDF file."
     if b"/Encrypt" in data:
         return "That PDF is password-protected, so nobody could read it. Send it without a password."
-    if ACTIVE_CONTENT.search(_outside_streams(data)):
+    outside = _outside_streams(data)
+    if ACTIVE_CONTENT.search(outside) or len(OPEN_ACTION.findall(outside)) > len(VIEW_ONLY.findall(outside)):
         return "That PDF contains a script or an attachment, which we can't accept. Export your CV again as a plain PDF."
     return None
 

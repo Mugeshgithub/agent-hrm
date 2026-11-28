@@ -34,9 +34,18 @@ ROLE_TOOLS = {
 HR_ONLY_FIELD = {"get_payslip", "compare_payslips", "get_pay_summary"}
 
 
+# an account whose role the app does not know (a typo in the employees table, a role added before its tools): no tools, and a fixed answer
+NO_ROLE = ("Your account has no role set up yet, so I can't look anything up for you. Ask HR to set your role, then try again.")
+
+
 def allowed(role, tool_name):
-    # unknown roles get the smallest set: least privilege
-    return tool_name in ROLE_TOOLS.get(role, EVERYONE)
+    # deny by default: an unknown role gets no tool at all (it used to get every employee tool, 19 Nov 2026)
+    return tool_name in ROLE_TOOLS.get(role, set())
+
+
+def no_role_answer(role):
+    """The fixed answer for an account with a role the app does not know, or None."""
+    return None if role in ROLE_TOOLS else NO_ROLE
 
 
 def tools_for(role, all_tools):

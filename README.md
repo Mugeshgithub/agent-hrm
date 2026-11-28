@@ -64,7 +64,7 @@ flowchart LR
 
 ## How I know it works
 
-- **224 evals** run the real assistant against a test database. Code checks the facts; an LLM judge (Claude Sonnet)
+- **227 evals** run the real assistant against a test database. Code checks the facts; an LLM judge (Claude Sonnet)
   checks policy and law answers against what the tools returned. The 8 labour-law evals need the Postgres database,
   which CI doesn't have, so they run locally.
 - **What runs when** ([eval_tiers.py](eval_tiers.py)): each eval has an area (leave, dates, access, policy, law,
@@ -82,7 +82,7 @@ flowchart LR
 - **Every fix is measured:** the eval it targets runs at least 10 times before and after, then the full suite. For example,
   "which requests are pending?" went from 17/20 to 20/20 with the count check.
 - **Unit tests** cover everything that has no AI in it (roles, leave rules, onboarding, retention, the guardrails):
-  168 in `unit_tests.py` plus four more test files, among them 10 people chatting at the same time against a real database. They run on every push and pull request, with a type check and
+  171 in `unit_tests.py` plus four more test files, among them 10 people chatting at the same time against a real database. They run on every push and pull request, with a type check and
   a build of the web app.
 
 ## Tech stack
@@ -136,7 +136,8 @@ Tests: `python unit_tests.py` needs no keys. `python evals.py` calls the real mo
   link, and the app sends no email yet).
 - **Built for one machine:** SQLite, no hosted backups. The API keeps nothing in memory, so it is ready for several
   copies, but they need a shared database (Postgres) first. It isn't deployed anywhere.
-- **The nightly law sync isn't scheduled yet.** Its first real run (19 Nov 2026) was reviewed and applied by hand.
+- **The nightly law sync runs on one Mac** (launchd at 02:30, `python labour_code/schedule.py install`), with sandbox Légifrance
+  keys, until the app has a server. Its first real run (19 Nov 2026) was reviewed and applied by hand.
 - **The labour-law evals don't run in CI,** only locally.
 - **No email is sent by the app:** emails wait in an outbox for HR to send. Interviews are in Paris time only, with no
   calendar link.
