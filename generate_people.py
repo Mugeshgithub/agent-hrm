@@ -265,7 +265,6 @@ if __name__ == "__main__":
     db.load_env()
     if os.getenv("HRM_ENV") == "production":
         sys.exit("This writes 150 made-up people: never on a production server.")
-    hr_queries.init_profiles()
     from demo_data import init_all
     init_all()          # the tables and the six people the 150 report to
     conn = db.get_conn()
