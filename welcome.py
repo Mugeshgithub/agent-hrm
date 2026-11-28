@@ -16,35 +16,7 @@ from tools import get_employee
 
 LINK_DAYS = 14
 MAX_WRONG_CODES = 5
-FORMAT = "%Y-%m-%d %H:%M:%S"          # UTC, same shape as SQLite's CURRENT_TIMESTAMP, so it sorts as text
-
-
-def init_welcome():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS welcome_links (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                emp_id TEXT NOT NULL REFERENCES employees(id),
-                token_hash TEXT NOT NULL UNIQUE,
-                code_salt TEXT NOT NULL,
-                code_hash TEXT NOT NULL,
-                created_by TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                expires_at TEXT NOT NULL,
-                revoked_at TEXT,
-                wrong_codes INTEGER NOT NULL DEFAULT 0,
-                last_used_at TEXT
-            )""")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS welcome_link_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                link_id INTEGER NOT NULL REFERENCES welcome_links(id),
-                emp_id TEXT NOT NULL,
-                event TEXT NOT NULL,
-                at TEXT NOT NULL
-            )""")
-    conn.close()
+FORMAT = "%Y-%m-%d %H:%M:%S"          # UTC, same shape as the database's now_text(), so it sorts as text
 
 
 def _now(now):

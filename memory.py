@@ -2,21 +2,6 @@
 from db import get_conn
 
 
-def init_memory():
-    conn = get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS chat_messages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                employee_id TEXT NOT NULL,
-                role TEXT NOT NULL,          -- 'user' or 'assistant'
-                content TEXT NOT NULL,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-    conn.close()
-
-
 def save_message(employee_id, role, content):
     conn = get_conn()
     with conn:
@@ -56,20 +41,6 @@ SUMMARY_PROMPT = """Summarise this HR assistant conversation in under 80 words.
 Keep: what the employee wants, plans they mentioned, unresolved questions.
 Do NOT include leave balances, request statuses or numbers - those change and are looked up fresh.
 Do NOT include passwords, secret words or other sensitive personal details."""
-
-
-def init_summaries():
-    conn = get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS chat_summaries (
-                employee_id TEXT PRIMARY KEY,
-                summary TEXT NOT NULL,
-                last_message_id INTEGER NOT NULL,
-                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-    conn.close()
 
 
 def build_context(employee_id, client, model, keep=10):
@@ -116,7 +87,7 @@ def build_context(employee_id, client, model, keep=10):
                    ON CONFLICT(employee_id) DO UPDATE SET
                      summary = excluded.summary,
                      last_message_id = excluded.last_message_id,
-                     updated_at = CURRENT_TIMESTAMP""",
+                     updated_at = now_text()""",
                 (employee_id, summary, new_older[-1]["id"]),
             )
         conn.close()

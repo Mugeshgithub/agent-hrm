@@ -15,24 +15,42 @@ on:
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
+    services:
+      postgres:                        # a throwaway database: each test file and eval worker makes its own schema in it (testdb.py)
+        image: pgvector/pgvector:pg17
+        env: {POSTGRES_PASSWORD: test, POSTGRES_DB: test}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/test
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+      - run: pip install "psycopg[binary]==3.3.6" psycopg_pool==3.2.6
       - run: python unit_tests.py
       - run: python payslips_tests.py
       - run: python employees_tests.py
       - run: python leave_admin_tests.py
+      - run: python parallel_tests.py      # two people at the same moment, and the database upgrading itself
 
   web:
     runs-on: ubuntu-latest
+    services:
+      postgres:                        # a throwaway database: each test file and eval worker makes its own schema in it (testdb.py)
+        image: pgvector/pgvector:pg17
+        env: {POSTGRES_PASSWORD: test, POSTGRES_DB: test}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/test
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      - run: pip install fastapi==0.115.12 itsdangerous==2.2.0 httpx==0.28.1 python-dotenv==1.1.1
+      - run: pip install fastapi==0.115.12 itsdangerous==2.2.0 httpx==0.28.1 python-dotenv==1.1.1 "psycopg[binary]==3.3.6" psycopg_pool==3.2.6
       - run: python server_tests.py          # API rules: sessions, roles, audit log (no AI, no keys)
       - uses: actions/setup-node@v4
         with:
@@ -53,6 +71,14 @@ jobs:
     needs: unit-tests
     if: github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    services:
+      postgres:                        # a throwaway database: each test file and eval worker makes its own schema in it (testdb.py)
+        image: pgvector/pgvector:pg17
+        env: {POSTGRES_PASSWORD: test, POSTGRES_DB: test}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/test
     steps:
       - uses: actions/checkout@v5
         with:

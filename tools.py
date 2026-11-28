@@ -257,6 +257,21 @@ def already_requested(row):
             "when": when_label(row["start_date"], row["end_date"])}
 
 
+def lock_employee(conn, employee_id):
+    """The person's row, held until this transaction ends. Every change to leave or a balance takes it FIRST, so no two can deadlock."""
+    row = conn.execute("SELECT * FROM employees WHERE id = ? FOR UPDATE", (employee_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def lock_request(conn, request_id):
+    """(the request, held, with its person's row), or None. The person first, then the request: the same order as a booking."""
+    owner = conn.execute("SELECT employee_id FROM leave_requests WHERE id = ?", (request_id,)).fetchone()
+    if owner is None:
+        return None
+    lock_employee(conn, owner["employee_id"])
+    return conn.execute("SELECT * FROM leave_requests WHERE id = ? FOR UPDATE", (request_id,)).fetchone()
+
+
 def apply_leave(employee_id, leave_type, start_date, end_date):
     emp = get_employee(employee_id)
     if emp is None:
@@ -275,6 +290,9 @@ def apply_leave(employee_id, leave_type, start_date, end_date):
 
     conn = get_conn()
     try:
+        # the person's row is held from the checks to the save: two bookings, or a booking and an approval, at once go one after the other,
+        # and the second sees what the first saved (READ COMMITTED: each statement after the lock reads the newest rows)
+        emp = lock_employee(conn, employee_id)
         # block duplicates: no overlap with an existing pending or approved request
         overlap = existing_request(employee_id, start.isoformat(), end.isoformat())
         if overlap:
@@ -375,7 +393,7 @@ def decide_leave(manager_id, request_id, decision, reason=""):
 
     conn = get_conn()
     try:
-        req = conn.execute("SELECT * FROM leave_requests WHERE id = ?", (request_id,)).fetchone()
+        req = lock_request(conn, request_id)            # held until it is decided: a second click waits, then reads "already approved"
         if req is None:
             return {"error": f"Request {request_id} not found"}
         # only this employee's own manager can decide
@@ -400,7 +418,7 @@ def decide_leave(manager_id, request_id, decision, reason=""):
         column = f"{req['leave_type']}_balance"  # safe: leave_type was checked when the request was created
         with conn:
             cur = conn.execute(
-                f"UPDATE employees SET {column} = ROUND({column} - ?, 2) WHERE id = ? AND {column} >= ?",
+                f"UPDATE employees SET {column} = ROUND(({column} - ?)::numeric, 2) WHERE id = ? AND {column} >= ?",
                 (req["days"], req["employee_id"], req["days"]),
             )
             if cur.rowcount == 0:
@@ -430,7 +448,7 @@ def get_team_member_balance(manager_id, employee_id):
 def cancel_leave(employee_id, request_id):
     conn = get_conn()
     try:
-        req = conn.execute("SELECT * FROM leave_requests WHERE id = ?", (request_id,)).fetchone()
+        req = lock_request(conn, request_id)            # held: two cancels at once cannot both give the days back
         # same answer whether it doesn't exist or isn't hers, so nothing leaks
         if req is None or req["employee_id"] != employee_id:
             return {"cancelled": False, "message": "No such request found for you."}
@@ -452,7 +470,7 @@ def cancel_leave(employee_id, request_id):
             column = f"{req['leave_type']}_balance"
             with conn:  # give the days back and cancel together, or not at all
                 conn.execute("UPDATE leave_requests SET status = 'cancelled' WHERE id = ?", (request_id,))
-                conn.execute(f"UPDATE employees SET {column} = ROUND({column} + ?, 2) WHERE id = ?",
+                conn.execute(f"UPDATE employees SET {column} = ROUND(({column} + ?)::numeric, 2) WHERE id = ?",
                              (req["days"], employee_id))
             balance_after = clean_days(conn.execute(f"SELECT {column} FROM employees WHERE id = ?", (employee_id,)).fetchone()[0])
             return {"cancelled": True, "days_returned": clean_days(req["days"]), "balance_after": balance_after,

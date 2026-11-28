@@ -50,8 +50,9 @@ from eval_retry import run_with_retry, retry_report
 from eval_patterns import CV_NOT_READ, DOCTORS_NOTE, PRIVATE_WORDS, REASON_GIVEN, REASON_NOT_KNOWN, limited_paid_leave_problems
 from tools import apply_leave, cancel_leave, decide_leave, create_hr_ticket, count_working_days, count_ouvrable_days, days_for, holidays_of, when_label
 
-# tests use their own database, never the real hr.db
-db.DB_PATH = "test_hr.db"
+# the evals use a schema of their own in the test database, never the app's
+import testdb
+testdb.use("evals")        # its own schema in the test database; each worker process has another
 # and their own folder for the documents a test uploads (each worker process gets its own)
 os.environ["HRM_FILES_DIR"] = tempfile.mkdtemp(prefix="hrm-eval-files-")
 
@@ -265,10 +266,6 @@ def embedding_down():
 
 def reset_memory():
     # empty chat history, summaries and notifications in the TEST database before every test
-    memory.init_memory()
-    memory.init_summaries()
-    notifications.init_notifications()
-    conversations.init_conversations()
     conn = db.get_conn()
     with conn:
         conn.execute("DELETE FROM daily_spend")          # the daily cap must not stop a long run of tests as one person
@@ -276,25 +273,9 @@ def reset_memory():
         conn.execute("DELETE FROM chat_summaries")
         conn.execute("DELETE FROM notifications")
     conn.close()
-    payslips.init_payslips()
     payslips.seed_payslips()
     hr_queries.init_profiles()     # job details for lookup_colleague
-    employees.init_records()
     leave_admin.init_leave_admin()
-    onboarding.init_onboarding()
-    documents.init_documents()
-    contracts.init_contracts()
-    employee_files.init_files()
-    hr_lookup.init_views()            # every HR look at someone else's documents, leave or onboarding
-    policy_gaps.init_gaps()
-    guard_events.init_events()
-    sensitive.init_escalations()
-    policy_store.init_policy()
-    collective_agreement.init_agreement()
-    jobs.init_jobs()
-    checkins.init_checkins()
-    outbox.init_outbox()
-    welcome.init_welcome()
     for name in os.listdir(documents.files_dir()):         # files of an earlier test of this worker
         os.remove(os.path.join(documents.files_dir(), name))
     conn = db.get_conn()
@@ -3221,7 +3202,7 @@ def finish(passed, ran, retried):
 # ---------- parallel run ----------
 # The evals drive the agent's one in-memory conversation (agent.convo()) and reset the database for each test,
 # so tests cannot share a process: threads would overwrite each other. Instead each worker is a
-# separate `python evals.py --worker-db ... --cases ...` process with its own database file.
+# separate `python evals.py --worker-db ... --cases ...` process with its own schema in the test database.
 
 def run_parallel(indices, workers):
     """Split the tests over `workers` processes, show their output prefixed [w1], [w2]...,
@@ -3249,9 +3230,7 @@ def run_parallel(indices, workers):
     readers = []
     try:
         for n, group in enumerate(groups, start=1):
-            worker_db = f"test_hr_w{n}.db"
-            if os.path.exists(worker_db):
-                os.remove(worker_db)     # start every worker from a clean file
+            worker_db = f"evals_w{n}"       # its schema in the test database (testdb.py drops it at the end)
             cmd = [sys.executable, os.path.abspath(__file__),
                    "--worker-db", worker_db, "--cases", ",".join(map(str, group))]
             proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -3267,9 +3246,6 @@ def run_parallel(indices, workers):
         for proc in procs:                         # Ctrl+C: don't leave workers running (and paying)
             if proc.poll() is None:
                 proc.terminate()
-        for n in range(1, len(procs) + 1):
-            if os.path.exists(f"test_hr_w{n}.db"):
-                os.remove(f"test_hr_w{n}.db")
 
     crashed = [n for n in range(1, workers + 1) if n not in results]
     passed = sum(r["passed"] for r in results.values())
@@ -3308,7 +3284,7 @@ if __name__ == "__main__":
 
     if args.worker_db:
         # I am a worker: my own database file, only the tests the parent gave me
-        db.DB_PATH = args.worker_db
+        testdb.use(args.worker_db)
         passed, ran, skipped, retried = run_cases([TEST_CASES[int(i)] for i in args.cases.split(",")])
         print("RESULT " + json.dumps({"passed": passed, "ran": ran, "skipped": skipped, "retried": retried}))
         sys.exit(0 if passed == ran else 1)

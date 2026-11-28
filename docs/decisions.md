@@ -356,3 +356,10 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Cost:** the same page look within 10 minutes is one row; a chat look is one row each time. A question worded otherwise goes to the model, which cannot leak it: the lookups are HR's only and the team tool returns the signed-in manager's own reports (unit tests call both directly).
 - **Change it when:** HR wants to act from the chat (then a confirm card, as for leave), or managers should see their reports' documents.
 - **Measured:** the Hugo remote-work eval 5/5 (main 4/5, #76); HR sick days 0/2 in CI before the move, 5/5 after; the other new or changed evals 1/1 each. The 3 evals retried in CI: 88/90 here, 86/90 on main.
+
+### 50. Postgres only, with numbered migrations and row locks (PR #84, 2026-11-29)
+- **Chose:** one Postgres for the app (schema `app`) and the labour code (`public`); [db.py](../db.py) keeps the app's SQL as it was. Numbered files in [migrations/](../migrations/), run at start by [migrate.py](../migrate.py): one transaction each, one copy at a time, a changed file refused. Leave changes lock the person's row first; the daily cap is claimed before the model is called; job locks are one statement. Tests run on Postgres, each in its own schema. Supersedes entry 8.
+- **Not chosen:** SQLite beside it (everything tested twice); Alembic (needs SQLAlchemy, the app writes plain SQL); copying the demo data.
+- **Why:** AWS runs several copies. Found on the way: SQLite's checks were read-then-write (a double cancel gave the days back twice), and every start deleted the payslips and wrote sample ones; now never with HRM_ENV=production.
+- **Cost:** Docker to run or test the app. Dates stay text (#83). The cap holds back $0.05 per message until it is answered. Each lock's test was seen failing with the lock removed.
+- **Change it when:** #83 moves the dates, or the pool (20 per copy) is too small.

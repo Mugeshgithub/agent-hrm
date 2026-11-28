@@ -40,38 +40,6 @@ PLACEHOLDERS = ["[forme juridique]", "[adresse du siège]", "[SIREN]", "[représ
 MONTHS_FR = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
 
 
-def init_contracts():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS contract_drafts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                emp_id TEXT NOT NULL REFERENCES employees(id),
-                status TEXT NOT NULL,
-                fields_json TEXT NOT NULL,
-                created_by TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                submitted_by TEXT,
-                submitted_at TEXT,
-                decided_by TEXT,
-                decided_at TEXT,
-                decision_note TEXT,
-                signed_by TEXT,
-                signed_at TEXT,
-                signed_on TEXT,
-                signed_note TEXT
-            )""")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS contract_downloads (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                draft_id INTEGER NOT NULL REFERENCES contract_drafts(id),
-                viewer_id TEXT NOT NULL,
-                downloaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-    conn.close()
-
-
 # ---------- the law, as code ----------
 
 def _add_months(d, months):
@@ -338,7 +306,7 @@ def update_draft(hr_id, draft_id, data):
     conn = db.get_conn()
     try:
         with conn:
-            conn.execute("UPDATE contract_drafts SET fields_json = ?, status = 'draft', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            conn.execute("UPDATE contract_drafts SET fields_json = ?, status = 'draft', updated_at = now_text() WHERE id = ?",
                          (json.dumps(fields, ensure_ascii=False), draft_id))
             _log(conn, draft["emp_id"], hr_id, draft["status"], "draft",
                  "Contract draft changed" + (" (pulled back from approval)" if draft["status"] == "pending_approval" else ""))
@@ -368,8 +336,10 @@ def submit(hr_id, draft_id):
     conn = db.get_conn()
     try:
         with conn:
-            conn.execute("""UPDATE contract_drafts SET status = 'pending_approval', submitted_by = ?, submitted_at = CURRENT_TIMESTAMP,
-                            updated_at = CURRENT_TIMESTAMP WHERE id = ?""", (hr_id, draft_id))
+            changed = conn.execute("""UPDATE contract_drafts SET status = 'pending_approval', submitted_by = ?, submitted_at = now_text(),
+                            updated_at = now_text() WHERE id = ? AND status = ?""", (hr_id, draft_id, draft["status"])).rowcount
+            if not changed:
+                return {"error": "This contract was just changed by someone else. Reload the page."}
             _log(conn, draft["emp_id"], hr_id, "draft", "pending_approval", f"Sent to {approver['name']} for approval")
     finally:
         conn.close()
@@ -401,8 +371,10 @@ def decide(approver_id, draft_id, decision, reason=""):
     conn = db.get_conn()
     try:
         with conn:
-            conn.execute("""UPDATE contract_drafts SET status = ?, decided_by = ?, decided_at = CURRENT_TIMESTAMP, decision_note = ?,
-                            updated_at = CURRENT_TIMESTAMP WHERE id = ?""", (status, approver_id, reason, draft_id))
+            changed = conn.execute("""UPDATE contract_drafts SET status = ?, decided_by = ?, decided_at = now_text(), decision_note = ?,
+                            updated_at = now_text() WHERE id = ? AND status = ?""", (status, approver_id, reason, draft_id, draft["status"])).rowcount
+            if not changed:
+                return {"error": "This contract was just changed by someone else. Reload the page."}
             _log(conn, draft["emp_id"], approver_id, "pending_approval", status, reason or "Approved")
     finally:
         conn.close()
@@ -420,7 +392,9 @@ def cancel_draft(hr_id, draft_id, reason):
     conn = db.get_conn()
     try:
         with conn:
-            conn.execute("UPDATE contract_drafts SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ?", (draft_id,))
+            changed = conn.execute("UPDATE contract_drafts SET status = 'cancelled', updated_at = now_text() WHERE id = ? AND status = ?", (draft_id, draft["status"])).rowcount
+            if not changed:
+                return {"error": "This contract was just changed by someone else. Reload the page."}
             _log(conn, draft["emp_id"], hr_id, draft["status"], "cancelled", reason.strip())
     finally:
         conn.close()
@@ -465,8 +439,10 @@ def mark_signed(hr_id, draft_id, signed_on, note="", today=None):
     conn = db.get_conn()
     try:
         with conn:
-            conn.execute("""UPDATE contract_drafts SET status = 'signed', signed_by = ?, signed_at = CURRENT_TIMESTAMP, signed_on = ?,
-                            signed_note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?""", (hr_id, day.isoformat(), (note or "").strip(), draft_id))
+            changed = conn.execute("""UPDATE contract_drafts SET status = 'signed', signed_by = ?, signed_at = now_text(), signed_on = ?,
+                            signed_note = ?, updated_at = now_text() WHERE id = ? AND status = ?""", (hr_id, day.isoformat(), (note or "").strip(), draft_id, draft["status"])).rowcount
+            if not changed:
+                return {"error": "This contract was just changed by someone else. Reload the page."}
             _log(conn, draft["emp_id"], hr_id, "approved", "signed", f"Signed on {day.isoformat()}" + (f": {note.strip()}" if (note or "").strip() else ""))
     finally:
         conn.close()

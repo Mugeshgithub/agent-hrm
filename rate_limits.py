@@ -5,31 +5,17 @@ import time
 from db import get_conn
 
 
-def init_rate_limits():
-    conn = get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS rate_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                bucket TEXT NOT NULL,      -- which limit: assistant_by_person, sign_in_by_address, ...
-                key TEXT NOT NULL,         -- who: a person's id, an address, a link
-                at REAL NOT NULL           -- seconds since 1970
-            )
-        """)
-        conn.execute("CREATE INDEX IF NOT EXISTS rate_events_by_key ON rate_events (bucket, key, at)")
-    conn.close()
-
-
 class Throttle:
     def __init__(self, bucket, limit, seconds):
         self.bucket, self.limit, self.seconds = bucket, limit, seconds
 
     def allow(self, key, now=None):
         """Counts this try and says yes, or says no and counts nothing (so asking again does not push the wait back).
-        The count and the insert are ONE statement: two copies cannot both take the last try."""
+        Held by a lock on the key while it counts: two copies cannot both take the last try."""
         now = time.time() if now is None else now
         conn = get_conn()
         with conn:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (f"rate {self.bucket} {key}",))       # one try of this key at a time
             conn.execute("DELETE FROM rate_events WHERE bucket = ? AND key = ? AND at <= ?", (self.bucket, str(key), now - self.seconds))
             counted = conn.execute("""INSERT INTO rate_events (bucket, key, at)
                                       SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM rate_events WHERE bucket = ? AND key = ? AND at > ?) < ?""",

@@ -14,7 +14,6 @@ import calendar
 import json
 import os
 import re
-import sqlite3
 
 import db
 
@@ -38,22 +37,6 @@ PAID_WINDOW_HELP = ("the leave rules read the paid-leave window from the text, s
                     "1 May and 31 October. ... your manager decides whether to approve it.\" (the dates can change)")
 
 
-def init_policy():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS policy_versions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                sections_json TEXT NOT NULL,         -- the whole policy after this save
-                saved_by TEXT NOT NULL,
-                saved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                change TEXT NOT NULL,                -- what this save did, in words
-                note TEXT NOT NULL DEFAULT '',
-                restored_from INTEGER                -- the version this one is a copy of, when it was restored
-            )""")
-    conn.close()
-
-
 # ---------- reading ----------
 
 def default_sections():
@@ -71,7 +54,7 @@ def _latest():
         conn = db.get_conn()
         row = conn.execute("SELECT * FROM policy_versions ORDER BY id DESC LIMIT 1").fetchone()
         conn.close()
-    except sqlite3.OperationalError:        # a database made before the editor existed
+    except db.Error:        # a database made before the editor existed
         return None
     return row
 

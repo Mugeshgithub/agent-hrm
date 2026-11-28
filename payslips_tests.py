@@ -3,12 +3,12 @@ import sys
 import db
 import payslips
 
-db.DB_PATH = "payslip_test_hr.db"
+import testdb
+testdb.use("payslips")          # its own schema in the test database, dropped at the end
 
 
 def fresh():
     db.init_db(reset=True)
-    payslips.init_payslips()
     payslips.seed_payslips()
 
 

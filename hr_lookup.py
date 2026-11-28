@@ -19,21 +19,6 @@ from tools import get_employee
 _ID = re.compile(r"^\s*([EMHC]\d{3})\s*$", re.I)
 
 
-def init_views():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS hr_views (
-                id        INTEGER PRIMARY KEY AUTOINCREMENT,
-                viewer_id TEXT NOT NULL,
-                emp_id    TEXT NOT NULL,
-                what      TEXT NOT NULL,          -- documents, document: <title>, leave, onboarding
-                via       TEXT NOT NULL,          -- app (a page) or assistant (the chat)
-                viewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-    conn.close()
-
-
 def log(viewer_id, emp_id, what, via):
     """One HR look at someone else's record. Your own is not logged (as for payslips). Page looks are 'app', chat looks 'assistant'."""
     if viewer_id == emp_id:
@@ -42,7 +27,7 @@ def log(viewer_id, emp_id, what, via):
     with conn:
         # a page fetches again when the window gets focus: the same page look within 10 minutes is one look
         seen = via == "app" and conn.execute("""SELECT 1 FROM hr_views WHERE viewer_id = ? AND emp_id = ? AND what = ? AND via = 'app'
-                                                AND viewed_at > datetime('now', '-10 minutes')""", (viewer_id, emp_id, what)).fetchone()
+                                                AND viewed_at > text_at('-10 minutes')""", (viewer_id, emp_id, what)).fetchone()
         if not seen:
             conn.execute("INSERT INTO hr_views (viewer_id, emp_id, what, via) VALUES (?, ?, ?, ?)", (viewer_id, emp_id, what, via))
     conn.close()

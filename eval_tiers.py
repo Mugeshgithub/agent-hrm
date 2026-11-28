@@ -114,10 +114,10 @@ QUARANTINE = {
 
 FULL = "full"
 # files whose change touches every answer: the full suite
-FULL_FILES = {"judge.py", "judge_parse.py", "eval_retry.py", "eval_patterns.py", "requirements.txt", "memory.py", "conversations.py", "db.py",
+FULL_FILES = {"judge.py", "judge_parse.py", "eval_retry.py", "eval_patterns.py", "requirements.txt", "memory.py", "conversations.py", "db.py", "migrate.py",
               "data.py", "demo_data.py"}
 # files that change no answer of the assistant: no evals at all
-NO_EVALS = re.compile(r"^(?:docs/|web/|README\.md$|NOTES\.md$|\.vscode/|.*_tests\.py$|unit_tests\.py$|eval_tiers\.py$|generate_people\.py$)")
+NO_EVALS = re.compile(r"^(?:docs/|web/|README\.md$|NOTES\.md$|\.vscode/|.*_tests\.py$|unit_tests\.py$|eval_tiers\.py$|generate_people\.py$|testdb\.py$|docker-compose\.yml$)")
 FILE_AREAS = {
     "tools.py": {"leave"}, "booking_first.py": {"leave"}, "existing_first.py": {"leave"}, "approval_first.py": {"leave"},
     "confirm_batch.py": {"leave"}, "leave_admin.py": {"leave"}, "leave_jobs.py": {"leave"}, "hr_queries.py": {"leave"},
@@ -139,7 +139,7 @@ FILE_AREAS = {
     "interviews.py": {"recruitment"}, "careers.py": {"recruitment"}, "jobs.py": {"recruitment", "inbox"}, "recruitment_jobs.py": {"recruitment"},
     "untrusted.py": {"recruitment"}, "job_locks.py": {"recruitment"},
 }
-FOLDER_AREAS = {"labour_code/": {"law"}}
+FOLDER_AREAS = {"labour_code/": {"law"}, "migrations/": {"leave", "access", "documents", "welcome", "recruitment"}}
 
 # agent.py: the parts that every answer goes through. A change there runs the full suite.
 CORE = {"SYSTEM_PROMPT", "ROLE_RULES", "MODEL", "MAX_CALLS_PER_MESSAGE", "system_prompt_for", "with_cache_marker", "answer_turn",

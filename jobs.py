@@ -10,7 +10,6 @@
 # No AI and no third-party package, so it is unit-tested in CI.
 import json
 import re
-import sqlite3
 from datetime import date
 
 import db
@@ -52,145 +51,6 @@ PROTECTED = [
 # a sentence that says the company does NOT discriminate lists the very same words: it is skipped
 EQUALITY = re.compile(r"regardless|irrespective|without (?:regard|discrimination)|sans (?:distinction|discrimination)|quel que soit|equal opportunit|"
                       r"égalité|non[- ]discrimination|inclusive|h/f|f/h|toutes? et tous?", re.I)
-
-
-def init_jobs():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS jobs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                team TEXT NOT NULL,
-                location TEXT NOT NULL,
-                contract_type TEXT NOT NULL,
-                description TEXT NOT NULL,
-                must_have TEXT NOT NULL DEFAULT '[]',
-                nice_to_have TEXT NOT NULL DEFAULT '[]',
-                salary_min INTEGER,
-                salary_max INTEGER,
-                hiring_manager_id TEXT NOT NULL REFERENCES employees(id),
-                status TEXT NOT NULL DEFAULT 'draft',
-                created_by TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                opened_at TEXT,
-                closed_at TEXT
-            )""")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS job_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                job_id INTEGER NOT NULL REFERENCES jobs(id),
-                actor_id TEXT NOT NULL,
-                event TEXT NOT NULL,
-                detail TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS applications (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                job_id INTEGER NOT NULL REFERENCES jobs(id),
-                name TEXT NOT NULL,
-                email TEXT NOT NULL,
-                phone TEXT NOT NULL DEFAULT '',
-                source TEXT NOT NULL DEFAULT 'added by HR',
-                stage TEXT NOT NULL DEFAULT 'applied',
-                applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                stage_changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-        # what the careers page adds (careers.py): the candidate's own details, the consent, the private tracking link and the CV on disk
-        for column, definition in (("cover_letter", "TEXT NOT NULL DEFAULT ''"), ("cv_file", "TEXT"), ("track_hash", "TEXT"), ("consent_at", "TEXT"),
-                                   ("notice_version", "TEXT"), ("talent_pool", "INTEGER NOT NULL DEFAULT 0"), ("last_contact_at", "TEXT"),
-                                   ("erased_at", "TEXT")):
-            db.add_column_if_missing(conn, "applications", column, definition)
-        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS applications_track ON applications(track_hash) WHERE track_hash IS NOT NULL")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS candidate_erasures (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                application_id INTEGER NOT NULL,
-                job_id INTEGER NOT NULL,
-                stage TEXT NOT NULL,
-                reason TEXT NOT NULL,
-                erased_by TEXT,
-                erased_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS recruitment_settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL,
-                updated_by TEXT,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-        # the candidate assistant (candidate_assistant.py): what a candidate and the assistant said, and the notes they asked it to pass to HR.
-        # Both belong to the application: erasing the candidate deletes them (careers.erase).
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS candidate_messages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                application_id INTEGER NOT NULL REFERENCES applications(id),
-                role TEXT NOT NULL,
-                content TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS candidate_notes (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                application_id INTEGER NOT NULL REFERENCES applications(id),
-                text TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                handled_by TEXT,
-                handled_at TEXT
-            )""")
-        # the summary of an application against the job's requirements (application_summary.py): one per application, quotes only, erased with the application
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS application_summaries (
-                application_id INTEGER PRIMARY KEY REFERENCES applications(id),
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                created_by TEXT,
-                requirements_hash TEXT NOT NULL,
-                result TEXT NOT NULL
-            )""")
-        # interviews (interviews.py): the times offered, the one the candidate chose, and the emails for the candidate that wait for HR to send them.
-        # Both belong to the application: erasing the candidate deletes them (careers.erase). Times are Paris wall time.
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS interviews (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                application_id INTEGER NOT NULL REFERENCES applications(id),
-                created_by TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                status TEXT NOT NULL,
-                slots TEXT NOT NULL,
-                chosen TEXT,
-                duration_min INTEGER NOT NULL,
-                place TEXT NOT NULL DEFAULT '',
-                note TEXT NOT NULL DEFAULT '',
-                cancelled_by TEXT,
-                cancelled_at TEXT,
-                reminded_at TEXT
-            )""")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS candidate_outbox (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                application_id INTEGER NOT NULL REFERENCES applications(id),
-                to_email TEXT NOT NULL,
-                subject TEXT NOT NULL,
-                body TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                sent_at TEXT,
-                sent_by TEXT
-            )""")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS application_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                application_id INTEGER NOT NULL REFERENCES applications(id),
-                actor_id TEXT,
-                event TEXT NOT NULL,
-                from_stage TEXT,
-                to_stage TEXT,
-                reason TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-    conn.close()
 
 
 # ---------- who may do what ----------
@@ -366,7 +226,7 @@ def update_job(actor_id, job_id, data):
         with conn:
             conn.execute(
                 """UPDATE jobs SET title = ?, team = ?, location = ?, contract_type = ?, description = ?, must_have = ?, nice_to_have = ?,
-                          salary_min = ?, salary_max = ?, hiring_manager_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?""",
+                          salary_min = ?, salary_max = ?, hiring_manager_id = ?, updated_at = now_text() WHERE id = ?""",
                 (fields["title"], fields["team"], fields["location"], fields["contract_type"], fields["description"],
                  json.dumps(fields["must_have"]), json.dumps(fields["nice_to_have"]), fields["salary_min"], fields["salary_max"], manager, job_id))
             if changed:
@@ -395,8 +255,8 @@ def set_status(actor_id, job_id, status):
     conn = db.get_conn()
     try:
         with conn:
-            conn.execute("UPDATE jobs SET status = ?, updated_at = CURRENT_TIMESTAMP, opened_at = CASE WHEN ? = 'open' THEN CURRENT_TIMESTAMP ELSE opened_at END, "
-                         "closed_at = CASE WHEN ? = 'closed' THEN CURRENT_TIMESTAMP ELSE NULL END WHERE id = ?", (status, status, status, job_id))
+            conn.execute("UPDATE jobs SET status = ?, updated_at = now_text(), opened_at = CASE WHEN ? = 'open' THEN now_text() ELSE opened_at END, "
+                         "closed_at = CASE WHEN ? = 'closed' THEN now_text() ELSE NULL END WHERE id = ?", (status, status, status, job_id))
             _log_job(conn, job_id, actor_id, status)
     finally:
         conn.close()
@@ -531,8 +391,8 @@ def move(actor_id, application_id, to_stage, reason=""):
     conn = db.get_conn()
     try:
         with conn:
-            conn.execute("UPDATE applications SET stage = ?, stage_changed_at = CURRENT_TIMESTAMP, "
-                         "last_contact_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE last_contact_at END WHERE id = ?",
+            conn.execute("UPDATE applications SET stage = ?, stage_changed_at = now_text(), "
+                         "last_contact_at = CASE WHEN ? = 1 THEN now_text() ELSE last_contact_at END WHERE id = ?",
                          (to_stage, to_stage in retention.CONTACT_STAGES, application_id))
             conn.execute("INSERT INTO application_events (application_id, actor_id, event, from_stage, to_stage, reason) VALUES (?, ?, 'moved', ?, ?, ?)",
                          (application_id, actor_id, app["stage"], to_stage, reason))
@@ -569,7 +429,7 @@ def candidate_names(actor_id):
     where, params = ("WHERE a.erased_at IS NULL", ()) if actor["role"] == "hr" else ("WHERE a.erased_at IS NULL AND j.hiring_manager_id = ?", (actor_id,))
     try:
         return [r["name"] for r in _rows(f"SELECT DISTINCT a.name FROM applications a JOIN jobs j ON j.id = a.job_id {where}", params)]
-    except sqlite3.Error:
+    except db.Error:
         return []                                  # a database without the recruitment tables yet: nobody to protect
 
 

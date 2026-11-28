@@ -8,7 +8,6 @@ import os
 import db
 import guard_events
 
-db.DB_PATH = os.getenv("HRM_DB", db.DB_PATH)   # HRM_DB=web_demo.db for the web app's database
 
 
 def percent(rate):
@@ -19,12 +18,11 @@ def main():
     parser = argparse.ArgumentParser(description="Guard events per day")
     parser.add_argument("--days", type=int, default=30)
     days = parser.parse_args().days
-    guard_events.init_events()
     report = guard_events.per_day(days)
     if not report:
-        print(f"No guard events in the last {days} days ({db.DB_PATH}).")
+        print(f"No guard events in the last {days} days.")
         return
-    print(f"Guard events, last {days} days ({db.DB_PATH}), days in UTC\n")
+    print(f"Guard events, last {days} days, days in UTC\n")
     print(f"{'day':<11}{'guard':<12}{'retried_ok':>11}{'unfixed':>9}{'safe_reply':>11}{'replaced':>10}")
     for day, data in sorted(report.items()):
         for guard, counts in sorted(data["guards"].items()):
@@ -34,4 +32,5 @@ def main():
 
 
 if __name__ == "__main__":
+    db.load_env()
     main()

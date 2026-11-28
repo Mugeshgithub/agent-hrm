@@ -14,7 +14,8 @@ import types
 from datetime import date, datetime, timedelta, timezone
 
 import db
-db.DB_PATH = "unit_test_hr.db"   # its own database, never the real hr.db
+import testdb
+testdb.use("unit")          # its own schema in the test database, dropped at the end
 
 import approval_first
 import booking_first
@@ -2300,7 +2301,6 @@ def a_cv_is_checked_before_anything_is_saved():
 
 @test
 def applications_are_rate_limited_per_key_and_the_window_slides():
-    rate_limits.init_rate_limits()
     conn = db.get_conn()
     with conn:
         conn.execute("DELETE FROM rate_events WHERE bucket = 'test'")
@@ -2828,7 +2828,6 @@ def a_person_is_told_about_dates_they_already_asked_for_from_the_tools_not_the_o
 
 def fresh_guard_events():
     # init_db(reset=True) keeps this table (and the chat): each test starts with none
-    guard_events.init_events()
     conn = db.get_conn()
     with conn:
         conn.execute("DELETE FROM guard_events")
@@ -2871,17 +2870,18 @@ def guard_events_never_break_the_answer():
     turn.retried("citation", ["L9999-9"])
     conn = db.get_conn()
     with conn:
-        conn.execute("DROP TABLE IF EXISTS guard_events")                                     # the table is missing: the write fails
-    conn.close()
+        conn.execute("ALTER TABLE guard_events RENAME TO guard_events_away")                  # the table is missing: the write fails
     with contextlib.redirect_stdout(io.StringIO()) as out:
         assert turn.write("E001", "employee") == {"citation": "retried_ok"}
+    with conn:
+        conn.execute("ALTER TABLE guard_events_away RENAME TO guard_events")
+    conn.close()
     assert "could not record" in out.getvalue()
 
 
 @test
 def guard_report_counts_per_day_and_rates():
     import memory
-    memory.init_memory()
     fresh_guard_events()
     conn = db.get_conn()
     with conn:
@@ -3023,7 +3023,6 @@ def booking_guard_hears_i_d_like():
 # ---------- stateless server: conversations, cards, limits and jobs in the database ----------
 
 def fresh_conversations():
-    conversations.init_conversations()
     conn = db.get_conn()
     with conn:
         for table in ("pending_actions", "conversation_messages", "conversations"):
@@ -3162,16 +3161,7 @@ def a_rebuilt_history_starts_the_model_history_again_without_deleting_anything()
 
 
 @test
-def every_connection_uses_wal_and_waits_for_a_writer():
-    conn = db.get_conn()
-    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-    assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
-    conn.close()
-
-
-@test
 def two_copies_of_the_server_share_one_rate_limit():
-    rate_limits.init_rate_limits()
     copy_a, copy_b = rate_limits.Throttle("shared_test", 3, 60), rate_limits.Throttle("shared_test", 3, 60)
     copy_a.clear()
     assert [copy_a.allow("E001", 0), copy_b.allow("E001", 1), copy_a.allow("E001", 2), copy_b.allow("E001", 3)] == [True, True, True, False]
@@ -3191,7 +3181,6 @@ def two_copies_of_the_server_share_one_rate_limit():
 
 @test
 def a_scheduled_job_runs_once_at_a_time_even_from_two_copies_at_once():
-    job_locks.init_job_locks()
     conn = db.get_conn()
     with conn:
         conn.execute("DELETE FROM job_locks")
@@ -3280,7 +3269,6 @@ def two_peoples_turns_at_the_same_time_never_see_each_others_identity():
 
 @test
 def the_daily_spend_adds_up_per_person_per_day_in_the_database():
-    conversations.init_conversations()
     conn = db.get_conn()
     with conn:
         conn.execute("DELETE FROM daily_spend")

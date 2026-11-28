@@ -3,7 +3,6 @@
 # The 6 original people (Mugesh, Narmadha, Lucas, Emma, Hugo, Clara) stay exactly as they are,
 # so the tests and the demo story still work.
 #
-#   export HRM_DB=web_demo.db
 #   python demo_data.py --reset     # the 6 originals and their demo activity
 #   python generate_people.py       # adds the other 150
 #
@@ -15,7 +14,6 @@ import unicodedata
 from datetime import date, timedelta
 
 import db
-db.DB_PATH = os.getenv("HRM_DB", db.DB_PATH)
 import hr_queries
 from tools import PENDING, count_working_days
 
@@ -243,50 +241,41 @@ def payslip_lines(person):
 
 def save(co):
     conn = db.get_conn()
-    profile_cols = {r["name"] for r in conn.execute("PRAGMA table_info(profiles)")}
     with conn:   # everyone or no one
         for p in co.people:
             conn.execute("""INSERT INTO employees (id, name, role, manager_id, email, casual_balance, sick_balance)
                             VALUES (?, ?, ?, ?, ?, ?, ?)""",
                          (p["id"], p["name"], p["role"], p["manager_id"], p["email"], p["casual"], p["sick"]))
-            if "contract_type" in profile_cols:
-                conn.execute("""INSERT OR REPLACE INTO profiles (emp_id, title, department, location, start_date, contract_type)
-                                VALUES (?, ?, ?, ?, ?, ?)""",
-                             (p["id"], p["title"], p["department"], p["location"], p["start_date"], p["contract_type"]))
-            else:
-                conn.execute("""INSERT OR REPLACE INTO profiles (emp_id, title, department, location, start_date)
-                                VALUES (?, ?, ?, ?, ?)""",
-                             (p["id"], p["title"], p["department"], p["location"], p["start_date"]))
+            conn.execute("""INSERT INTO profiles (emp_id, title, department, location, start_date, contract_type) VALUES (?, ?, ?, ?, ?, ?)
+                            ON CONFLICT (emp_id) DO UPDATE SET title = excluded.title, department = excluded.department, location = excluded.location,
+                                                               start_date = excluded.start_date, contract_type = excluded.contract_type""",
+                         (p["id"], p["title"], p["department"], p["location"], p["start_date"], p["contract_type"]))
             conn.executemany("""INSERT INTO leave_requests (employee_id, manager_id, leave_type, start_date, end_date,
                                                             days, status, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                              leave_history(p))
             conn.executemany("INSERT INTO payslip_lines (emp_id, month, kind, label, amount_cents) VALUES (?, ?, ?, ?, ?)",
                              payslip_lines(p))
         # the Strasbourg office has its own public holidays (Alsace-Moselle), if the plans exist
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'holiday_plans'").fetchone():
-            conn.execute("""UPDATE profiles SET holiday_plan_id =
-                                (SELECT id FROM holiday_plans WHERE name = 'Alsace-Moselle')
-                            WHERE location = 'Strasbourg'""")
+        conn.execute("""UPDATE profiles SET holiday_plan_id = (SELECT id FROM holiday_plans WHERE name = 'Alsace-Moselle')
+                        WHERE location = 'Strasbourg'""")
     conn.close()
 
 
 if __name__ == "__main__":
-    if os.path.basename(db.DB_PATH) == "hr.db":
-        sys.exit("This writes 150 made-up people. Point it at the web demo database: export HRM_DB=web_demo.db")
+    db.load_env()
+    if os.getenv("HRM_ENV") == "production":
+        sys.exit("This writes 150 made-up people: never on a production server.")
     hr_queries.init_profiles()
-    try:
-        import employees
-        employees.init_records()      # adds contract_type and end_date, if employees.py is in the project
-    except ImportError:
-        pass
+    from demo_data import init_all
+    init_all()          # the tables and the six people the 150 report to
     conn = db.get_conn()
     count = conn.execute("SELECT COUNT(*) FROM employees").fetchone()[0]
     conn.close()
     if count > 6:
-        sys.exit(f"{count} people already in {db.DB_PATH}. Run python demo_data.py --reset first to start again.")
+        sys.exit(f"{count} people already in the database. Run python demo_data.py --reset first to start again.")
 
     company = build_company()
     if len(company.people) != TARGET:
         sys.exit(f"Company plan has {len(company.people)} people, expected {TARGET}. Adjust team sizes.")
     save(company)
-    print(f"Added {len(company.people)} people to {db.DB_PATH} ({count + len(company.people)} in total).")
+    print(f"Added {len(company.people)} people to the database ({count + len(company.people)} in total).")

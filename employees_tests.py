@@ -11,15 +11,15 @@ import re
 from types import SimpleNamespace
 from datetime import date, datetime, timedelta
 
-# The database stamps rows in UTC (CURRENT_TIMESTAMP) and the tests compare them with date.today(): on a laptop in Paris the two
+# The database stamps rows in UTC (now_text()) and the tests compare them with date.today(): on a laptop in Paris the two
 # disagree between midnight and 1 a.m., and 6 recruitment tests failed there. CI and the server run in UTC; so do these tests.
 os.environ["TZ"] = "UTC"
 time.tzset()
 
 import db
-db.DB_PATH = os.path.join(tempfile.mkdtemp(), "employees_test.db")   # throwaway database
+import testdb
+testdb.use("employees")          # its own schema in the test database, dropped at the end
 os.environ["HRM_FILES_DIR"] = tempfile.mkdtemp()                       # and a throwaway folder for the documents
-os.environ["HRM_DB"] = db.DB_PATH          # so demo_data.py can't switch back to web_demo.db
 import demo_data
 import employees as e
 import checkins
@@ -1164,7 +1164,7 @@ def reset_gaps():
     conn = db.get_conn()
     with conn:
         conn.execute("DELETE FROM policy_gaps")
-        conn.execute("DELETE FROM sqlite_sequence WHERE name = 'policy_gaps'")       # ids start at 1 again, so the tests can name them
+        conn.execute("ALTER TABLE policy_gaps ALTER COLUMN id RESTART")       # ids start at 1 again, so the tests can name them
     conn.close()
     policy_gaps.EMBED = fake_embedding
 
@@ -1184,7 +1184,9 @@ def a_question_the_policy_does_not_answer_is_kept_counted_and_grouped_without_na
     assert policy_gaps.record("   ")["recorded"] is False and policy_gaps.record("12")["recorded"] is False and policy_gaps.record(None)["recorded"] is False
     # nothing in the database points at a person: no such column, and none of the words they used
     conn = db.get_conn()
-    columns = {r["name"] for r in conn.execute("PRAGMA table_info(policy_gaps)")}
+    columns = {r["column_name"] for r in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() "
+                                                            "AND table_name = 'policy_gaps'")}
+    assert "topic" in columns
     dump = " ".join(str(v) for r in conn.execute("SELECT * FROM policy_gaps").fetchall() for v in tuple(r)).lower()
     conn.close()
     assert not columns & {"emp_id", "employee_id", "asked_by", "user_id", "person"}, columns
@@ -1298,7 +1300,6 @@ def a_new_hire_can_be_given_a_category_which_is_logged_and_a_wrong_one_is_refuse
 
 @test
 def only_the_person_has_their_category_in_their_record_and_the_assistant_is_told_it_or_told_it_is_not_set():
-    import sqlite3
     fresh()
     e.update_employee("H001", "E001", {"category": "Cadre"}, "contract")
     assert e.my_record("E001")["people"][0]["category"] == "Cadre" and e.my_record("E002")["people"][0]["category"] is None
@@ -1310,7 +1311,7 @@ def only_the_person_has_their_category_in_their_record_and_the_assistant_is_told
     assert "non-cadre, agent de maîtrise, cadre" in unset_text and "Never decide it from their job title" in unset_text
     real = e.category_of
     def broken(emp_id):
-        raise sqlite3.OperationalError("no such table: profiles")
+        raise db.Error("no such table: profiles")
     e.category_of = broken                                                                   # a database made before categories existed
     try:
         assert "HR hasn't set your category" in e.category_prompt("E001")                    # never breaks a conversation
@@ -1517,7 +1518,7 @@ def reset_policy():
     conn = db.get_conn()
     with conn:
         conn.execute("DELETE FROM policy_versions")
-        conn.execute("DELETE FROM sqlite_sequence WHERE name = 'policy_versions'")       # version ids start at 1 again
+        conn.execute("ALTER TABLE policy_versions ALTER COLUMN id RESTART")       # version ids start at 1 again
     conn.close()
     REINDEXED.clear()
     policy_store.REINDEX = lambda: REINDEXED.append(policy_store.sections())              # no embedding service here: record that it was asked to

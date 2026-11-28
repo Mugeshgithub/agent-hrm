@@ -62,7 +62,6 @@ from notifications import notify_decision, notify_ticket_reply
 from tools import (get_employee, apply_leave, cancel_leave, days_for, holidays_of, get_pending_requests, past_waiting, past_decisions_line,
                    decide_leave, create_hr_ticket, get_my_tickets, reply_to_ticket, PENDING, LEAVE_TYPES)
 
-db.DB_PATH = os.getenv("HRM_DB", "hr.db")
 init_all()   # creates any missing tables; never wipes data
 
 app = FastAPI(title="CognivexAI HR API")

@@ -10,29 +10,6 @@ NOT_FOUND = "No payslip found for that month."   # same message for "missing" an
 KINDS = ("earning", "employee_contribution", "employer_contribution", "tax")
 
 
-def init_payslips():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS payslip_lines (
-                id           INTEGER PRIMARY KEY AUTOINCREMENT,
-                emp_id       TEXT NOT NULL,
-                month        TEXT NOT NULL,          -- '2026-10'
-                kind         TEXT NOT NULL,          -- one of KINDS
-                label        TEXT NOT NULL,
-                amount_cents INTEGER NOT NULL        -- money in cents, never floats
-            )""")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS payslip_access_log (
-                id         INTEGER PRIMARY KEY AUTOINCREMENT,
-                viewer_id  TEXT NOT NULL,
-                emp_id     TEXT NOT NULL,
-                month      TEXT,
-                viewed_at  TEXT DEFAULT CURRENT_TIMESTAMP
-            )""")
-    conn.close()
-
-
 def _month(emp_id, month, base, pension, health, csg, tax, employer, extra=None):
     rows = [(emp_id, month, "earning", "Base salary", base)]
     if extra:
@@ -48,6 +25,8 @@ def _month(emp_id, month, base, pension, health, csg, tax, employer, extra=None)
 
 
 def seed_payslips():
+    if db.production():          # it deletes every payslip and writes the sample ones: never on a real company's data
+        return
     # illustrative figures only, not real French rates
     lines = (
         _month("E001", "2026-09", 320000, 33000, 12000, 29000, 15000, 135000)

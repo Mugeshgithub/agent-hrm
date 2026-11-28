@@ -1,0 +1,9 @@
+# The throwaway database the tests and the evals use (testdb.py). Nothing in it is kept: it lives in memory.
+#   docker compose up -d testdb
+services:
+  testdb:
+    image: pgvector/pgvector:pg17
+    command: postgres -c fsync=off -c max_connections=300
+    environment: {POSTGRES_PASSWORD: test, POSTGRES_DB: test}
+    ports: ["127.0.0.1:55439:5432"]
+    tmpfs: [/var/lib/postgresql/data]

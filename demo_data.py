@@ -2,13 +2,12 @@
 # (leave requests, approvals, HR tickets, notifications). Everything goes through the REAL
 # code paths in tools.py, so the demo obeys the same rules as the agent.
 #   python demo_data.py          -> adds demo activity if there is none yet
-#   python demo_data.py --reset  -> rebuilds hr.db from scratch first (chat history is kept)
+#   python demo_data.py --reset  -> rebuilds the demo data from scratch first (chat history is kept)
 import os
 import sys
 from datetime import date, timedelta
 
 import db
-db.DB_PATH = os.getenv("HRM_DB", db.DB_PATH)   # same database as server.py (HRM_DB=web_demo.db keeps hr.db untouched)
 import pdf_text
 import payslips
 import hr_queries
@@ -32,39 +31,15 @@ import policy_gaps
 import policy_store
 import rate_limits
 import welcome
-from memory import init_memory, init_summaries
-from notifications import init_notifications, notify_decision, notify_ticket_reply
+from notifications import notify_decision, notify_ticket_reply
 from tools import apply_leave, decide_leave, create_hr_ticket, reply_to_ticket
 
 
 def init_all(reset=False):
     db.init_db(reset=reset)
-    init_memory()
-    init_summaries()
-    conversations.init_conversations()   # each person's conversation with the assistant, its messages and its card
-    rate_limits.init_rate_limits()
-    job_locks.init_job_locks()
-    init_notifications()
-    payslips.init_payslips()
     payslips.seed_payslips()
     hr_queries.init_profiles()
-    employees.init_records()
-    onboarding.init_onboarding()
-    outbox.init_outbox()
-    welcome.init_welcome()
-    accounts.init_accounts()
-    documents.init_documents()
-    contracts.init_contracts()
-    checkins.init_checkins()
-    employee_files.init_files()
-    hr_lookup.init_views()            # every HR look at someone else's documents, leave or onboarding
-    policy_gaps.init_gaps()
-    guard_events.init_events()
-    sensitive.init_escalations()
-    policy_store.init_policy()
-    collective_agreement.init_agreement()
     leave_admin.init_leave_admin()   # public holidays and the balance history
-    jobs.init_jobs()                 # recruitment: jobs, candidates and their log
     if reset:   # balances start again, so their history does too
         conn = db.get_conn()
         with conn:
@@ -298,6 +273,9 @@ def catch_up_paid_leave():
 
 
 if __name__ == "__main__":
+    db.load_env()
+    if db.production():
+        sys.exit("This writes made-up people and activity: never on a production server.")
     init_all(reset="--reset" in sys.argv)
     seed_activity()
     seed_onboarding()
