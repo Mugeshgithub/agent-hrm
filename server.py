@@ -524,6 +524,8 @@ def person_profile(emp_id: str, request: Request):
 @app.get("/api/people/{emp_id}/history")
 def person_history(emp_id: str, request: Request):
     viewer = me(request)
+    if viewer["role"] == "hr":
+        hr_lookup.log(viewer["id"], emp_id, "change history", "app")          # every HR look is logged
     return fail_on_error(employees.history(viewer["id"], emp_id))
 
 
@@ -963,6 +965,8 @@ def contract_preview(draft_id: int, request: Request):
     result = contracts.preview(me(request)["id"], draft_id)                               # HR, or the approving manager
     if "error" in result:
         raise HTTPException(404, result["error"])
+    if me(request)["role"] == "hr":
+        hr_lookup.log(me(request)["id"], contracts._draft(draft_id)["emp_id"], "contract preview", "app")          # every HR look is logged
     return result
 
 

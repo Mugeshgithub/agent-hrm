@@ -7,6 +7,7 @@ import os
 import contextvars
 import re
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -2124,6 +2125,110 @@ def someone_elses_documents_leave_or_onboarding_get_the_fixed_answer_and_a_manag
     for said, kind in [("What is Narmadha's leave balance?", "leave"), ("How is Narmadha's onboarding going?", "onboarding")]:
         assert ask("manager", said) == o.ANSWERS[kind][0], said                                                            # not their report
     assert ask("manager", "What's my team's leave balance?") is None
+
+
+HR_LOOKUPS = {"get_employee_documents": {"name": "Hugo"}, "read_employee_document": {"name": "Hugo", "document_id": 1},
+              "get_employee_leave": {"name": "Hugo"}, "get_employee_onboarding": {"name": "Hugo"}}
+
+
+def hr_view_rows():
+    conn = db.get_conn()
+    rows = [tuple(r) for r in conn.execute("SELECT viewer_id, emp_id, what, via FROM hr_views ORDER BY id")]
+    conn.close()
+    return rows
+
+
+@test
+def only_the_hr_role_is_given_the_hr_lookups_and_a_call_by_anyone_else_is_refused_in_code():
+    import demo_data
+    import roles
+    # 1. the whitelist, for every role there is (and one there is not): the real tool list, as it is sent to the model
+    with contextlib.redirect_stdout(io.StringIO()):
+        demo_data.init_all(reset=True)
+        agent = load_agent()
+        conn = db.get_conn()
+        with conn:
+            conn.execute("DELETE FROM hr_views")
+        conn.close()
+        for role in [*roles.ROLE_TOOLS, "intern"]:
+            sent = {t["name"] for t in roles.tools_for(role, agent.TOOLS)}
+            assert (set(HR_LOOKUPS) <= sent) if role == "hr" else not (set(HR_LOOKUPS) & sent), (role, sent)
+        # 2. the call itself, as if the model made it anyway: refused by the role, and by the module under it
+        import hr_lookup
+        by_module = {"get_employee_documents": lambda who: hr_lookup.documents_of(who, "Hugo"), "get_employee_leave": lambda who: hr_lookup.leave_of(who, "Hugo"),
+                     "read_employee_document": lambda who: hr_lookup.read_document(who, "Hugo", 1),
+                     "get_employee_onboarding": lambda who: hr_lookup.onboarding_of(who, "Hugo")}
+        for who in ("E001", "M001"):                                    # M001 is Hugo's own manager
+            with agent.using(agent.Conversation(who)):
+                for name, given in HR_LOOKUPS.items():
+                    assert agent.run_tool(name, given) == {"error": "That action isn't available for your role."}, (who, name)
+                    assert by_module[name](who) == {"error": "Only HR can see another person's records."}, (who, name)
+        assert hr_view_rows() == []
+        # 3. HR gets them, through the same door
+        with agent.using(agent.Conversation("H001")):
+            assert agent.run_tool("get_employee_leave", {"name": "Hugo"})["employee"] == "Hugo"
+
+
+@test
+def the_manager_team_tools_return_only_the_signed_in_managers_own_reports_whatever_is_asked_for():
+    import demo_data
+    import tools
+    with contextlib.redirect_stdout(io.StringIO()):
+        demo_data.init_all(reset=True)
+        agent = load_agent()
+        conn = db.get_conn()
+        staff = [(r["id"], r["name"], r["manager_id"]) for r in conn.execute("SELECT id, name, manager_id FROM employees")]
+        with conn:                                                       # a second manager with nobody, and a request that is waiting for Lucas
+            conn.execute("INSERT INTO employees (id, name, role, manager_id, casual_balance, sick_balance, paid_balance) VALUES ('M009', 'Other', 'manager', 'C001', 8, 6, 10)")
+            conn.execute("""INSERT INTO leave_requests (employee_id, manager_id, leave_type, start_date, end_date, days, status)
+                            VALUES ('E001', 'M001', 'casual', '2031-03-03', '2031-03-03', 1, ?)""", (tools.PENDING,))
+        conn.close()
+        refused = {"error": "You can only view balances for people who report to you"}
+        for manager in ("M001", "M009"):
+            with agent.using(agent.Conversation(manager)):
+                for emp_id, name, boss in staff + [("M009", "Other", "C001")]:
+                    got = agent.run_tool("get_team_member_balance", {"employee_id": emp_id, "manager_id": "M001"})    # a manager_id from the model is ignored
+                    assert (got["employee_id"] == emp_id) if boss == manager else got == refused, (manager, emp_id, got)
+                for said in ("Hugo", "E999", "", "E001' OR '1'='1"):
+                    assert agent.run_tool("get_team_member_balance", {"employee_id": said}) == refused, said
+                waiting = agent.run_tool("get_pending_requests", {})["pending_requests"]
+                assert bool(waiting) == (manager == "M001") and {r["employee_id"] for r in waiting} <= {e for e, n, b in staff if b == manager}, (manager, waiting)
+        for who in ("E002", "H001"):                                     # not a manager: not given the tool, and refused
+            with agent.using(agent.Conversation(who)):
+                assert agent.run_tool("get_team_member_balance", {"employee_id": "E001"}) == {"error": "That action isn't available for your role."}
+
+
+@test
+def every_hr_look_in_the_chat_is_recorded_with_who_whose_and_what():
+    import demo_data
+    with contextlib.redirect_stdout(io.StringIO()):
+        demo_data.init_all(reset=True)
+        agent = load_agent()
+        conn = db.get_conn()
+        with conn:
+            conn.execute("DELETE FROM hr_views")
+            conn.execute("DELETE FROM employee_files")
+        conn.close()
+        with tempfile.TemporaryDirectory() as folder:
+            before, os.environ["HRM_FILES_DIR"] = os.environ.get("HRM_FILES_DIR"), folder
+            try:
+                pdf, text = demo_data.sample_contract("Hugo", "Data Analyst", "trois mois")
+                file_id = employee_files.add("H001", "E002", "contract", "Contract of Hugo", pdf, "c.pdf", text=text)["file_id"]
+                with agent.using(agent.Conversation("H001")):
+                    for name, given, what in [("get_employee_documents", {"name": "Hugo"}, "documents"),
+                                              ("read_employee_document", {"name": "E002", "document_id": file_id}, "document: Contract of Hugo"),
+                                              ("get_employee_leave", {"name": "Hugo"}, "leave"), ("get_employee_onboarding", {"name": "Hugo"}, "onboarding"),
+                                              ("get_contract_status", {"name": "Hugo"}, "contract status")]:
+                        for _ in range(2):                              # the same look twice in the chat is two rows
+                            seen = len(hr_view_rows())
+                            assert "error" not in agent.run_tool(name, given), name
+                            assert hr_view_rows()[seen:] == [("H001", "E002", what, "assistant")], (name, hr_view_rows()[seen:])
+                    seen = len(hr_view_rows())
+                    agent.run_tool("get_employee_leave", {"name": "Narmadha"})                  # HR's own record
+                    agent.run_tool("get_employee_leave", {"name": "Nobody Here"})               # nobody: nothing was seen
+                    assert len(hr_view_rows()) == seen
+            finally:
+                os.environ.pop("HRM_FILES_DIR") if before is None else os.environ.__setitem__("HRM_FILES_DIR", before)
 
 
 @test
