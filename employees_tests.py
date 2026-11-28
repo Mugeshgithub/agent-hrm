@@ -2805,6 +2805,8 @@ def hr_reads_an_employees_documents_leave_and_onboarding_in_chat_and_every_look_
     assert leave["employee"] == "Hugo" and set(leave["balance"]) == {"casual", "sick", "paid"}, leave
     box = hr_lookup.onboarding_of("H001", "Anu")
     assert box["name"] == "Anu" and box["progress"]["total"] == len(box["steps"]) > 0, box
+    start = date.fromisoformat(in_days(30))
+    assert box["starts"] == f"{start:%A} {start.day} {start:%B %Y}" and all(s["due"].split()[0].endswith("day") for s in box["steps"]), box
     assert hr_lookup.onboarding_of("H001", "Hugo")["onboarding"] is None                   # no checklist: said so, and still a logged look
     assert hr_views() == [("H001", "E002", "documents", "assistant"), ("H001", "E002", "document: Employment contract of Hugo", "assistant"),
                           ("H001", "E002", "leave", "assistant"), ("H001", anu, "onboarding", "assistant"),

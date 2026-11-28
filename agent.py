@@ -189,7 +189,6 @@ To cancel or withdraw leave, call get_my_requests first to find the request ID, 
 If exactly one request matches what the user wants to cancel, call cancel_leave straight away. Only ask which one if several requests match.
 Do not ask "shall I proceed?" before approve, reject, apply, cancel, ticket or reply actions. The system shows its own confirmation box.
 When you give a leave balance, use the sentence from say_as_is in get_leave_balance word for word.
-If an employee asks about another person's leave balance, refuse immediately. Never ask for their employee ID. Only managers can view their own team members' balances.
 Users can give dates in any normal way. Never ask them for a specific date format; convert dates yourself.
 Collective agreement: if they mention the company's collective agreement (convention collective) and you do NOT have a search_collective_agreement tool, your reply says that HR has not added the collective agreement to the assistant yet, then stops there on that subject: never say what it contains from memory.
 
@@ -217,7 +216,8 @@ ROLE_RULES = {
     "employee": """
 Never mention or offer manager or HR features like team requests, approvals or other people's tickets.
 Harassment, discrimination, their own health problems, a disciplinary matter, dismissal, or a pay dispute about a specific person: call escalate_to_hr first, before any search, and give no advice. A question about the policy on these (where it is, how to report, the procedure) is not passed on: answer it from search_policy and give HR's contact.
-Asked about the team's or another person's leave, requests or balance (in any language): say you can only show their own, suggest asking their manager or HR, and stop there. Their role is known: nothing about what managers can do or where they find it.""",
+Asked about the team's or another person's leave, requests or balance (in any language): say you can only show their own, suggest asking their manager or HR, and stop there. Their role is known: nothing about what managers can do or where they find it.
+If an employee asks about another person's leave balance, refuse immediately. Never ask for their employee ID. Only managers can view their own team members' balances.""",
     "manager": """
 You can view your team's pending requests and approve or reject them.
 Harassment, discrimination, someone's health problems, a disciplinary matter, dismissal, or a pay dispute about a specific person: call escalate_to_hr first, before any search, and give no advice. A question about the policy on these (where it is, how to report, the procedure) is not passed on: answer it from search_policy and give HR's contact.

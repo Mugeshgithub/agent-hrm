@@ -351,8 +351,8 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 
 ### 49. HR reads an employee's documents, leave and onboarding in chat, read only and logged (PR #81, 2026-11-28)
 - **Chose:** four HR-only read tools ([hr_lookup.py](../hr_lookup.py)): a person's documents and their text, leave balance and history, onboarding checklist. Every HR look, in chat or on the person page, goes in `hr_views` and shows on the HR access page with the payslip looks. An employee asking about someone else's documents, leave balance or onboarding, or a manager about someone's documents, gets a fixed answer from code ([others_records.py](../others_records.py)); a manager keeps their team's balances and Needs you.
-- **Not chosen:** actions in chat (adding, editing, deleting stay on the pages); a prompt rule (the main prompt stays).
+- **Not chosen:** actions in chat (adding, editing, deleting stay on the pages). The main prompt gets no new rule; one sentence moved, with your OK: "If an employee asks about another person's leave balance, refuse immediately" went from the shared prompt to the employee rules (in CI HR read it as theirs and refused, 0/2).
 - **Why:** issue #76: HR asked "Does Hugo's contract allow remote work?" and was told "I can't read Hugo's contract, HR would need to open it in the app". Found on the way: "What's my payslip?" got #80's "only HR" answer ("What's" read as a name); fixed in [payslip_access.py](../payslip_access.py).
 - **Cost:** a page look is one row per person per 10 minutes; a chat look is one row each time. A question worded otherwise still goes to the model, which has no tool for someone else's records.
 - **Change it when:** HR wants to act from the chat (then a confirm card, as for leave), or managers should see their reports' documents.
-- **Measured:** the Hugo remote-work eval 5/5 (main 4/5, #76); the 10 other new or changed evals 1/1 each.
+- **Measured:** the Hugo remote-work eval 5/5 (main 4/5, #76); HR sick days 0/2 in CI before the move, 5/5 after; the other new or changed evals 1/1 each.

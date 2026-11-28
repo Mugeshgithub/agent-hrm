@@ -124,4 +124,16 @@ def onboarding_of(hr_id, name):
     log(hr_id, emp["id"], "onboarding", "assistant")
     if found is None:
         return {"employee": emp["name"], "onboarding": None, "message": f"{emp['name']} has no onboarding checklist."}
+    # each date with its weekday, written by code: the model once called Monday 14 December "Sunday 14 December" (CI, 28 Nov)
+    for step in found["steps"]:
+        if step.get("due_date"):
+            step["due"] = _day(step["due_date"])
+    if found.get("start_date"):
+        found["starts"] = _day(found["start_date"])
     return found
+
+
+def _day(iso):
+    from datetime import date
+    d = date.fromisoformat(iso[:10])
+    return f"{d:%A} {d.day} {d:%B %Y}"
