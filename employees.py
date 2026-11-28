@@ -1,7 +1,6 @@
 # employees.py: employee records. New hire, edit, offboard, and a change log.
 # Only HR can change records, and every rule is checked here.
 import re
-import sqlite3
 from datetime import date
 
 import db
@@ -18,29 +17,6 @@ PROFILE_FIELDS = {"title", "department", "location", "contract_type", "category"
 EDITABLE = EMPLOYEE_FIELDS | PROFILE_FIELDS
 PREFIX = {"employee": "E", "manager": "M", "hr": "H"}
 DEFAULT_CASUAL, DEFAULT_SICK = 12, 6
-
-def init_records():
-    conn = db.get_conn()
-    with conn:
-        cols = {r["name"] for r in conn.execute("PRAGMA table_info(profiles)")}
-        if "contract_type" not in cols:
-            conn.execute("ALTER TABLE profiles ADD COLUMN contract_type TEXT NOT NULL DEFAULT 'CDI'")
-        if "end_date" not in cols:
-            conn.execute("ALTER TABLE profiles ADD COLUMN end_date TEXT")
-        if "category" not in cols:
-            conn.execute("ALTER TABLE profiles ADD COLUMN category TEXT")        # NULL: HR has not set it
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS employee_changes (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                emp_id TEXT NOT NULL,
-                changed_by TEXT NOT NULL,
-                field TEXT NOT NULL,
-                old_value TEXT,
-                new_value TEXT,
-                reason TEXT NOT NULL,
-                changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-    conn.close()
 
 def _profile(emp_id):
     conn = db.get_conn()
@@ -59,7 +35,7 @@ def category_prompt(emp_id):
     before the category existed just reads as "not set"."""
     try:
         category = category_of(emp_id)
-    except sqlite3.Error:
+    except db.Error:
         category = None
     if category:
         return (f"HR's record of their category (statut) is {category}. Some rules depend on it (for example a trial or notice period, in the "

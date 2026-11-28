@@ -1,5 +1,7 @@
 # hr_queries.py: read-only queries for the web app (directory, team, calendar, inboxes, audit log).
 # Every change still goes through tools.py / payslips.py, so the business rules live in one place.
+from datetime import date
+
 import db
 from tools import PENDING, HOLIDAYS, balance_of, balance_words, clean_days
 
@@ -16,22 +18,17 @@ SEED_PROFILES = [
 
 
 def init_profiles():
+    if db.production():          # these are the demo people's job details
+        return
     conn = db.get_conn()
     with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS profiles (
-                emp_id TEXT PRIMARY KEY REFERENCES employees(id),
-                title TEXT NOT NULL,
-                department TEXT NOT NULL,
-                location TEXT NOT NULL,
-                start_date TEXT NOT NULL
-            )""")
-        conn.executemany("INSERT OR IGNORE INTO profiles (emp_id, title, department, location, start_date) VALUES (?, ?, ?, ?, ?)", SEED_PROFILES)
+        conn.executemany("INSERT INTO profiles (emp_id, title, department, location, start_date) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", SEED_PROFILES)
     conn.close()
 
 
 def _rows(sql, params=()):
     conn = db.get_conn()
+    sql = sql.replace("{today}", f"'{date.today().isoformat()}'")          # this server's date, as everywhere in Python
     rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
     conn.close()
     return rows
@@ -39,7 +36,7 @@ def _rows(sql, params=()):
 
 PERSON = """SELECT e.id, e.name, e.role, e.email, e.manager_id, m.name AS manager_name,
                    p.title, p.department, p.location, p.start_date, p.contract_type, p.end_date,
-                   (p.end_date IS NULL OR p.end_date >= date('now', 'localtime')) AS active
+                   CASE WHEN p.end_date IS NULL OR p.end_date >= {today} THEN 1 ELSE 0 END AS active
             FROM employees e
             LEFT JOIN profiles p ON p.emp_id = e.id
             LEFT JOIN employees m ON m.id = e.manager_id"""
@@ -81,7 +78,7 @@ def my_requests(emp_id):
 
 def team(manager_id):
     # people who have left (end date passed) are no longer on the team
-    members = _rows(PERSON + " WHERE e.manager_id = ? AND (p.end_date IS NULL OR p.end_date >= date('now', 'localtime'))"
+    members = _rows(PERSON + " WHERE e.manager_id = ? AND (p.end_date IS NULL OR p.end_date >= {today})"
                              " ORDER BY e.name", (manager_id,))
     for m in members:
         m["balances"] = balances(m["id"])

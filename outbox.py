@@ -7,25 +7,6 @@ import db
 import onboarding
 
 
-def init_outbox():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS outbox (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                emp_id TEXT NOT NULL REFERENCES employees(id),
-                to_email TEXT NOT NULL,
-                subject TEXT NOT NULL,
-                body TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                created_by TEXT,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                sent_at TEXT,
-                sent_by TEXT
-            )""")
-    conn.close()
-
-
 def queue(conn, emp_id, to_email, subject, body, kind, created_by):
     # called inside the caller's transaction (the link and its email are saved together)
     return conn.execute("""INSERT INTO outbox (emp_id, to_email, subject, body, kind, created_by)
@@ -66,7 +47,7 @@ def mark_sent(hr_id, message_id):
             return {"error": "This message is already marked as sent."}
         scrubbed = re.sub(r"(/(?:welcome|set-password)/)[A-Za-z0-9_-]+", r"\1[link removed after sending]", row["body"])
         with conn:
-            conn.execute("UPDATE outbox SET sent_at = CURRENT_TIMESTAMP, sent_by = ?, body = ? WHERE id = ?",
+            conn.execute("UPDATE outbox SET sent_at = now_text(), sent_by = ?, body = ? WHERE id = ?",
                          (hr_id, scrubbed, message_id))
             onboarding._log(conn, row["emp_id"], hr_id, "outbox", None, f"marked as sent: {row['subject']}",
                             "Copied and sent by HR")

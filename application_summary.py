@@ -279,7 +279,7 @@ def prepare(actor_id, application_id, model):
     try:
         with conn:
             conn.execute("""INSERT INTO application_summaries (application_id, created_by, requirements_hash, result) VALUES (?, ?, ?, ?)
-                            ON CONFLICT(application_id) DO UPDATE SET created_at = CURRENT_TIMESTAMP, created_by = excluded.created_by,
+                            ON CONFLICT(application_id) DO UPDATE SET created_at = now_text(), created_by = excluded.created_by,
                             requirements_hash = excluded.requirements_hash, result = excluded.result""",
                          (application_id, actor_id, _hash(requirements), json.dumps(result)))
             conn.execute("INSERT INTO application_events (application_id, actor_id, event, reason) VALUES (?, ?, 'summary prepared', ?)",

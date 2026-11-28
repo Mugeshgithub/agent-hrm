@@ -184,7 +184,7 @@ def offer(actor_id, application_id, data, now=None):
         with conn:
             old = conn.execute("SELECT id FROM interviews WHERE application_id = ? AND status IN ('offered', 'confirmed')", (application_id,)).fetchall()
             for row in old:
-                conn.execute("UPDATE interviews SET status = 'cancelled', cancelled_by = 'staff', cancelled_at = CURRENT_TIMESTAMP WHERE id = ?", (row["id"],))
+                conn.execute("UPDATE interviews SET status = 'cancelled', cancelled_by = 'staff', cancelled_at = now_text() WHERE id = ?", (row["id"],))
             conn.execute("INSERT INTO interviews (application_id, created_by, status, slots, duration_min, place, note) VALUES (?, ?, 'offered', ?, ?, ?, ?)",
                          (application_id, actor_id, json.dumps([key(m) for m in sorted(moments)]), duration, place, note))
             _event(conn, application_id, actor_id, "interview offered", f"Offered {len(moments)} time{'s' if len(moments) > 1 else ''}" + (" instead of the earlier ones" if old else ""))
@@ -223,6 +223,7 @@ def choose(token, slot, now=None):
     job = jobs._job(app["job_id"])
     conn = db.get_conn()
     try:
+        conn.execute("SELECT id FROM employees WHERE id = ? FOR UPDATE", (row["created_by"],))      # two candidates of one person choose one after the other
         if _clash(conn, row["created_by"], moment, row["duration_min"], ignore_application=app["id"]):
             return {"error": TAKEN}
         with conn:
@@ -252,7 +253,7 @@ def cancel(actor_id, application_id, reason="", now=None):
     conn = db.get_conn()
     try:
         with conn:
-            conn.execute("UPDATE interviews SET status = 'cancelled', cancelled_by = 'staff', cancelled_at = CURRENT_TIMESTAMP WHERE id = ?", (row["id"],))
+            conn.execute("UPDATE interviews SET status = 'cancelled', cancelled_by = 'staff', cancelled_at = now_text() WHERE id = ?", (row["id"],))
             _event(conn, application_id, actor_id, "interview cancelled", "Cancelled by " + ("HR" if jobs._actor(actor_id)["role"] == "hr" else "the hiring manager") + (f": {reason}" if reason else ""))
             _queue(conn, app, f"Your interview for {job['title']} at CognivexAI is cancelled",
                    f"Hello {app['name']},\n\nWe have to cancel the interview for the {job['title']} role." + (f"\n\n{reason}" if reason else "") +
@@ -277,7 +278,7 @@ def decline(token, now=None):
     conn = db.get_conn()
     try:
         with conn:
-            done = conn.execute("UPDATE interviews SET status = 'cancelled', cancelled_by = 'candidate', cancelled_at = CURRENT_TIMESTAMP WHERE id = ? AND status IN ('offered', 'confirmed')",
+            done = conn.execute("UPDATE interviews SET status = 'cancelled', cancelled_by = 'candidate', cancelled_at = now_text() WHERE id = ? AND status IN ('offered', 'confirmed')",
                                 (row["id"],)).rowcount
             if not done:
                 return {"error": GONE}
@@ -305,7 +306,7 @@ def run_reminders(now=None):
                     continue
                 job = jobs._job(app["job_id"])
                 day_word = "today" if start.date() == now.date() else "tomorrow"
-                conn.execute("UPDATE interviews SET reminded_at = CURRENT_TIMESTAMP WHERE id = ?", (row["id"],))
+                conn.execute("UPDATE interviews SET reminded_at = now_text() WHERE id = ?", (row["id"],))
                 _event(conn, app["id"], None, "interview reminder", f"A reminder was prepared ({day_word})")
                 _queue(conn, app, f"Reminder: your interview for {job['title']} is {day_word}",
                        f"Hello {app['name']},\n\nThis is a reminder of your interview for the {job['title']} role {day_word}:\n\n{label(start)}\n{_details(row)}\n\n"
@@ -402,7 +403,7 @@ def mark_sent(hr_id, message_id):
     conn = db.get_conn()
     try:
         with conn:
-            conn.execute("UPDATE candidate_outbox SET sent_at = CURRENT_TIMESTAMP, sent_by = ? WHERE id = ?", (hr_id, message_id))
+            conn.execute("UPDATE candidate_outbox SET sent_at = now_text(), sent_by = ? WHERE id = ?", (hr_id, message_id))
     finally:
         conn.close()
     return {"success": True, "id": message_id}

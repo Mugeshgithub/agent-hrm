@@ -113,24 +113,8 @@ def hr_contact():
     return (here[0]["name"], here[0]["email"]) if here else ("HR", "")
 
 
-def init_escalations():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS sensitive_escalations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,   -- UTC
-                employee_id TEXT NOT NULL,
-                category TEXT NOT NULL,              -- harassment, discrimination, health, disciplinary, dismissal, pay_dispute
-                found_by TEXT NOT NULL,              -- code (the patterns here) or model (its escalate_to_hr tool)
-                ticket_id INTEGER                    -- the HR ticket that carries the person's words
-            )""")
-    conn.close()
-
-
 def escalate(employee_id, kind, text, found_by):
     """Open the HR ticket (the person's own words, marked sensitive), log it, and return the reply the person gets."""
-    init_escalations()
     label = LABELS.get(kind, "a sensitive matter")
     ticket = tools.create_hr_ticket(employee_id, text, f"Sensitive ({label}): passed to HR by the assistant, no advice given")
     conn = db.get_conn()

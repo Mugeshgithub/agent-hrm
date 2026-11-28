@@ -260,7 +260,7 @@ def leave_talent_pool(token):
 def erase(conn, app, reason, by=None):
     """Erase one candidate's personal data inside the caller's transaction. Returns the CV file name to delete once it is saved."""
     conn.execute("UPDATE applications SET name = '(erased)', email = '', phone = '', cover_letter = '', cv_file = NULL, track_hash = NULL, "
-                 "erased_at = CURRENT_TIMESTAMP WHERE id = ?", (app["id"],))
+                 "erased_at = now_text() WHERE id = ?", (app["id"],))
     conn.execute("DELETE FROM candidate_messages WHERE application_id = ?", (app["id"],))        # what they wrote to the assistant is personal data too
     conn.execute("DELETE FROM candidate_notes WHERE application_id = ?", (app["id"],))
     conn.execute("DELETE FROM application_summaries WHERE application_id = ?", (app["id"],))            # quotes from the CV are personal data too
@@ -352,7 +352,7 @@ def set_retention(hr_id, months):
     try:
         with conn:
             conn.execute("""INSERT INTO recruitment_settings (key, value, updated_by) VALUES ('retention_months', ?, ?)
-                            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP""",
+                            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = now_text()""",
                          (str(value), hr_id))
     finally:
         conn.close()

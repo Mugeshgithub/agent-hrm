@@ -31,7 +31,7 @@ flowchart LR
     R --> T["HR tools<br/>leave, approvals, onboarding,<br/>documents, recruitment"]
     R --> P["Policy search<br/>embeddings"]
     R --> L["Labour-code search<br/>Postgres + pgvector"]
-    T --> D[("SQLite")]
+    T --> D[("Postgres")]
     N["Nightly sync<br/>Légifrance API"] --> L
     A -- "draft reply" --> G["Guardrails<br/>in code"]
     G -- "one retry" --> A
@@ -65,8 +65,8 @@ flowchart LR
 ## How I know it works
 
 - **234 evals** run the real assistant against a test database. Code checks the facts; an LLM judge (Claude Sonnet)
-  checks policy and law answers against what the tools returned. The 8 labour-law evals need the Postgres database,
-  which CI doesn't have, so they run locally.
+  checks policy and law answers against what the tools returned. The 8 labour-law evals need the labour code loaded,
+  which CI's empty database doesn't have, so they run locally.
 - **What runs when** ([eval_tiers.py](eval_tiers.py)): each eval has an area (leave, dates, access, policy, law,
   documents, welcome, recruitment…). A pull request runs a smoke set of 28 core evals (booking, access rules,
   attacks, welcome, law) plus the areas it changes; it runs everything only when it changes the system prompt or
@@ -82,20 +82,21 @@ flowchart LR
 - **Every fix is measured:** the eval it targets runs at least 10 times before and after, then the full suite. For example,
   "which requests are pending?" went from 17/20 to 20/20 with the count check.
 - **Unit tests** cover everything that has no AI in it (roles, leave rules, onboarding, retention, the guardrails):
-  175 in `unit_tests.py` plus four more test files, among them 10 people chatting at the same time against a real database. They run on every push and pull request, with a type check and
+  174 in `unit_tests.py` plus five more test files, all on Postgres, among them 10 people chatting at the same time and 27 tests of
+  two people acting at the same moment and of the database upgrading itself (`parallel_tests.py`). They run on every push and pull request, with a type check and
   a build of the web app.
 
 ## Tech stack
 
 - **AI:** Anthropic API (Claude Haiku 4.5 for the assistant, Haiku 5.5 for the policy check, Sonnet 4.5 as the eval
   judge), OpenAI embeddings, Langfuse tracing (optional).
-- **Backend:** Python 3.13, FastAPI, SQLite, Postgres with pgvector (labour code only), pypdf.
+- **Backend:** Python 3.13, FastAPI, Postgres with pgvector (one database: the app and the labour code), pypdf.
 - **Frontend:** Next.js 14, React 18, TypeScript, Tailwind CSS.
 - **CI:** GitHub Actions.
 
 ## Run it locally
 
-You need Python 3.13, Node 22, and an Anthropic and an OpenAI API key.
+You need Python 3.13, Node 22, Postgres 17 with pgvector (Docker: `pgvector/pgvector:pg17`), and an Anthropic and an OpenAI API key.
 
 ```bash
 git clone https://github.com/Mugeshgithub/agent-hrm.git
@@ -103,14 +104,14 @@ cd agent-hrm
 pip install -r requirements.txt
 ```
 
-Create a `.env` file with `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, and `HRM_DEMO_LOGIN=1` to sign in as any sample person
+Create a `.env` file with `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DATABASE_URL` (`postgresql://user:password@host:port/database`), and `HRM_DEMO_LOGIN=1` to sign in as any sample person
 without a password (leave it out anywhere real people sign in). Then, in two terminals:
 
 ```bash
 # 1. API
-export HRM_DB=web_demo.db
+python migrate.py              # the tables (the API also does it when it starts)
+python generate_people.py      # once: 150 made-up people
 python demo_data.py            # once: sample leave requests, tickets and notifications
-python generate_people.py      # once: 150 more made-up people
 uvicorn server:app --reload --port 8000
 ```
 
@@ -122,20 +123,23 @@ cd web && npm install && npm run dev
 Open http://localhost:3000 and choose a person: Emma (employee), Lucas (manager) or Narmadha (HR).
 Without the demo picker, people sign in with their work email and a password they set from a link HR sends them
 (person page, "Send sign-in link"; the email waits in the Outbox). The first HR person gets theirs from the server:
-`HRM_DB=web_demo.db python accounts.py link H001`.
+`python accounts.py link H001`.
 More in [web/README.md](web/README.md).
 
-Labour-law answers also need Postgres with the pgvector extension and `LABOUR_DB_URL` in `.env`. Without it, the
+Labour-law answers also need the labour code loaded and `LABOUR_DB_URL` in `.env` (it can be the same address as `DATABASE_URL`: the app's
+tables are in the schema `app`, the labour code's in `public`). Without it, the
 assistant says the law database isn't available, and everything else works.
 
-Tests: `python unit_tests.py` needs no keys. `python evals.py` calls the real models, so each run costs money.
+The database changes with numbered files in [migrations/](migrations/): add the next number, never edit one that has run.
+
+Tests: `docker compose up -d testdb` once (a throwaway database, in memory), then `python unit_tests.py`: no keys needed. `python evals.py` calls the real models, so each run costs money.
 
 ## Not done yet
 
 - **Sign-in is email and password only:** no single sign-on, no two-step check, and no "forgot password" email (HR sends a new
   link, and the app sends no email yet).
-- **Built for one machine:** SQLite, no hosted backups. The API keeps nothing in memory, so it is ready for several
-  copies, but they need a shared database (Postgres) first. It isn't deployed anywhere.
+- **Not deployed anywhere yet,** so no hosted backups. The API keeps nothing in memory and its database is Postgres, so several copies can
+  share it; the files (CVs, contracts) are still on one disk.
 - **The nightly law sync runs on one Mac** (launchd at 02:30, `python labour_code/schedule.py install`), with sandbox Légifrance
   keys, until the app has a server. Its first real run (19 Nov 2026) was reviewed and applied by hand.
 - **The labour-law evals don't run in CI,** only locally.

@@ -47,40 +47,6 @@ def files_dir():
     return os.environ.get("HRM_FILES_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "private_files")
 
 
-def init_documents():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS documents (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                emp_id TEXT NOT NULL REFERENCES employees(id),
-                step_id INTEGER NOT NULL REFERENCES onboarding_steps(id),
-                step_key TEXT NOT NULL,
-                status TEXT NOT NULL,              -- read (waits for the person), confirmed, rejected, replaced, deleted
-                original_name TEXT NOT NULL DEFAULT '',
-                media_type TEXT,
-                size_bytes INTEGER,
-                sha256 TEXT,
-                file_name TEXT,                    -- the random name on disk; NULL once the file is deleted
-                fields_json TEXT,                  -- what was read; cleared when the file is deleted
-                problems_json TEXT,
-                flagged_reason TEXT,               -- something looked off: for a human to look at
-                flag_reviewed_by TEXT,
-                flag_reviewed_at TEXT,
-                uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                confirmed_at TEXT,
-                deleted_at TEXT
-            )""")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS document_views (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                document_id INTEGER NOT NULL REFERENCES documents(id),
-                viewer_id TEXT NOT NULL,
-                viewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-    conn.close()
-
-
 # ---------- 1. the file itself ----------
 
 def sniff_type(data):
@@ -281,7 +247,7 @@ def _delete_files(names):
             pass
 
 
-def _retire(conn, doc_ids, status, now_sql="CURRENT_TIMESTAMP"):
+def _retire(conn, doc_ids, status, now_sql="now_text()"):
     # the files of these documents stop existing; the row stays (status, when), without what was read
     names = []
     for doc_id in doc_ids:
@@ -333,7 +299,7 @@ def submit(emp_id, step_key, data, original_name="", today=None):
                 # nothing is kept: not the file, and not what was read (it may be someone else's document)
                 doc_id = conn.execute("""INSERT INTO documents (emp_id, step_id, step_key, status, original_name, media_type,
                                          size_bytes, sha256, problems_json, deleted_at)
-                                         VALUES (?, ?, ?, 'rejected', ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+                                         VALUES (?, ?, ?, 'rejected', ?, ?, ?, ?, ?, now_text())""",
                                       (emp_id, step["id"], step_key, name, FILE_TYPES[file_type], len(data), sha,
                                        json.dumps(problems))).lastrowid
                 _log(conn, emp_id, emp_id, spec["label"], None, "rejected: send again", "; ".join(problems))
@@ -381,7 +347,7 @@ def confirm(emp_id, doc_id):
             older = [r["id"] for r in conn.execute(
                 "SELECT id FROM documents WHERE step_id = ? AND status = 'confirmed' AND id != ?", (doc["step_id"], doc_id)).fetchall()]
             to_delete = _retire(conn, older, "replaced")
-            conn.execute("UPDATE documents SET status = 'confirmed', confirmed_at = CURRENT_TIMESTAMP WHERE id = ?", (doc_id,))
+            conn.execute("UPDATE documents SET status = 'confirmed', confirmed_at = now_text() WHERE id = ?", (doc_id,))
             done = onboarding.complete_by_new_hire(emp_id, doc["step_id"], f"Confirmed by the new hire from the {label} they sent", conn=conn)
             if "error" in done:
                 raise ValueError(done["error"])
@@ -517,7 +483,7 @@ def mark_reviewed(hr_id, doc_id, note):
     conn = db.get_conn()
     try:
         with conn:
-            conn.execute("UPDATE documents SET flag_reviewed_by = ?, flag_reviewed_at = CURRENT_TIMESTAMP WHERE id = ?", (hr_id, doc_id))
+            conn.execute("UPDATE documents SET flag_reviewed_by = ?, flag_reviewed_at = now_text() WHERE id = ?", (hr_id, doc_id))
             _log(conn, rows[0]["emp_id"], hr_id, DOCUMENT_STEPS[rows[0]["step_key"]]["label"], "flagged", "looked at by HR", note.strip())
     finally:
         conn.close()

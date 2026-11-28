@@ -1,15 +1,14 @@
 # leave_admin_tests.py: checks public holidays, balance adjustments and the yearly reset.
 # No AI, no API keys, runs in CI.   python leave_admin_tests.py
 import os
-import sqlite3
 import subprocess
 import sys
 import tempfile
 from datetime import date, timedelta
 
 import db
-db.DB_PATH = os.path.join(tempfile.mkdtemp(), "leave_admin_test.db")   # throwaway database
-os.environ["HRM_DB"] = db.DB_PATH          # so demo_data.py can't switch back to web_demo.db
+import testdb
+testdb.use("leave_admin")          # its own schema in the test database, dropped at the end
 import demo_data
 import hr_queries
 import leave_admin as la
@@ -335,28 +334,9 @@ def accrual_status_names_the_last_month_and_the_next_one_with_its_date():
 
 
 @test
-def databases_made_before_paid_leave_get_the_column():
-    old_path = db.DB_PATH
-    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "before_paid_leave.db")
-    try:
-        conn = sqlite3.connect(db.DB_PATH)     # the employees table as it was before this feature
-        conn.execute("""CREATE TABLE employees (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL,
-                        manager_id TEXT, email TEXT, casual_balance INTEGER NOT NULL, sick_balance INTEGER NOT NULL)""")
-        conn.execute("INSERT INTO employees VALUES ('E009', 'Old Timer', 'employee', NULL, 'o@x.eu', 3, 2)")
-        conn.commit()
-        conn.close()
-        db.init_db()
-        db.init_db()                                                     # running it twice is harmless
-        assert tools.get_employee("E009")["paid_balance"] == 0           # existing people start at 0
-        assert tools.get_employee("E001")["paid_balance"] == 12.5        # seed people are added as before
-    finally:
-        db.DB_PATH = old_path
-
-
-@test
 def the_monthly_job_runs_from_the_command_line():
     fresh()
-    env = {**os.environ, "HRM_DB": db.DB_PATH}
+    env = dict(os.environ)
     here = os.path.dirname(os.path.abspath(__file__))
     def job(*args):
         return subprocess.run([sys.executable, "leave_jobs.py", *args], cwd=here, env=env,

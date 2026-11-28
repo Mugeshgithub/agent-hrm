@@ -50,36 +50,9 @@ KINDS = ("mandatory", "floater")
 def init_leave_admin():
     conn = db.get_conn()
     with conn:
-        conn.execute("""CREATE TABLE IF NOT EXISTS holiday_plans (
-                            id INTEGER PRIMARY KEY AUTOINCREMENT,
-                            name TEXT NOT NULL UNIQUE,
-                            description TEXT NOT NULL DEFAULT '',
-                            floater_quota INTEGER NOT NULL DEFAULT 0,   -- floating holidays per person per year
-                            is_default INTEGER NOT NULL DEFAULT 0)""")
-        conn.execute("""CREATE TABLE IF NOT EXISTS holidays (
-                            plan_id INTEGER NOT NULL REFERENCES holiday_plans(id),
-                            day TEXT NOT NULL,
-                            name TEXT NOT NULL,
-                            kind TEXT NOT NULL DEFAULT 'mandatory',      -- mandatory or floater
-                            PRIMARY KEY (plan_id, day))""")
-        conn.execute("""CREATE TABLE IF NOT EXISTS leave_adjustments (
-                            id INTEGER PRIMARY KEY AUTOINCREMENT,
-                            emp_id TEXT NOT NULL,
-                            leave_type TEXT NOT NULL,
-                            days REAL NOT NULL,             -- + adds to the balance, - takes away (paid leave comes in halves)
-                            kind TEXT NOT NULL,             -- manual, year_start, lapse, accrual, round_up
-                            reason TEXT NOT NULL,
-                            changed_by TEXT NOT NULL,       -- an HR id, or 'system' for the yearly job
-                            changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
-        conn.execute("""CREATE TABLE IF NOT EXISTS leave_runs (
-                            key TEXT PRIMARY KEY, ran_by TEXT NOT NULL, people INTEGER NOT NULL,
-                            ran_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
-        cols = {r["name"] for r in conn.execute("PRAGMA table_info(profiles)")}
-        if cols and "holiday_plan_id" not in cols:
-            conn.execute("ALTER TABLE profiles ADD COLUMN holiday_plan_id INTEGER")
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('agent-hrm holiday plans'))")        # two copies starting on an empty database: one fills it
         if conn.execute("SELECT COUNT(*) FROM holiday_plans").fetchone()[0] == 0:
             _seed_plans(conn)
-        conn.execute("DROP TABLE IF EXISTS public_holidays")   # the first version had one list for everyone
     conn.close()
     load_holidays()
 
@@ -155,8 +128,8 @@ def list_plans():
     plans = [dict(r) for r in conn.execute("SELECT * FROM holiday_plans ORDER BY is_default DESC, name")]
     for p in plans:
         p["people"] = conn.execute(
-            """SELECT COUNT(*) FROM profiles WHERE (end_date IS NULL OR end_date >= date('now', 'localtime'))
-               AND COALESCE(holiday_plan_id, ?) = ?""", (default, p["id"])).fetchone()[0]
+            """SELECT COUNT(*) FROM profiles WHERE (end_date IS NULL OR end_date >= ?)
+               AND COALESCE(holiday_plan_id, ?) = ?""", (date.today().isoformat(), default, p["id"])).fetchone()[0]
         p["holidays"] = conn.execute("SELECT COUNT(*) FROM holidays WHERE plan_id = ?", (p["id"],)).fetchone()[0]
         p["is_default"] = bool(p["is_default"])
     conn.close()
@@ -465,6 +438,7 @@ def request_floater(emp_id, day):
         return {"error": "Use a real date."}
     conn = db.get_conn()
     try:
+        tools.lock_employee(conn, emp_id)                 # held: two floating holidays at once cannot pass the yearly number
         pid = plan_id_of(emp_id, conn)
         plan = _plan(conn, pid)
         hol = conn.execute("SELECT name, kind FROM holidays WHERE plan_id = ? AND day = ?", (pid, d.isoformat())).fetchone()
@@ -532,6 +506,7 @@ def adjust_balance(hr_id, emp_id, leave_type, days, reason):
     column = f"{leave_type}_balance"            # safe: leave_type is one of LEAVE_TYPES
     conn = db.get_conn()
     try:
+        emp = tools.lock_employee(conn, emp_id)           # held from the check to the save
         current = emp[column]
         pending = _pending(conn, emp_id, leave_type)
         if current + days < pending:
@@ -539,7 +514,7 @@ def adjust_balance(hr_id, emp_id, leave_type, days, reason):
                              f"{'day' if pending == 1 else 'days'} waiting for approval, so the balance "
                              f"can't go below {pending}."}
         with conn:   # the balance and its history line change together, or not at all
-            conn.execute(f"UPDATE employees SET {column} = ROUND({column} + ?, 2) WHERE id = ?", (days, emp_id))
+            conn.execute(f"UPDATE employees SET {column} = ROUND(({column} + ?)::numeric, 2) WHERE id = ?", (days, emp_id))
             conn.execute("""INSERT INTO leave_adjustments (emp_id, leave_type, days, kind, reason, changed_by)
                             VALUES (?, ?, ?, 'manual', ?, ?)""", (emp_id, leave_type, days, reason.strip(), hr_id))
     finally:
@@ -616,6 +591,15 @@ def year_start_preview(year):
             "people_losing_casual_days": sum(1 for p in plan if p["casual_lapsing"] > 0)}
 
 
+def _claim_run(conn, key, ran_by):
+    """True for the one run of this year or month: its row is inserted first, so a second run at the same moment waits here and then finds it.
+    Then everyone's row is held, in one order, until the run is saved."""
+    if conn.execute("INSERT INTO leave_runs (key, ran_by, people) VALUES (?, ?, 0) ON CONFLICT DO NOTHING", (key, ran_by)).rowcount != 1:
+        return False
+    conn.execute("SELECT id FROM employees ORDER BY id FOR UPDATE").fetchall()
+    return True
+
+
 def run_year_start(year, ran_by="system", today=None):
     # runs once per year, on or after 1 January (scheduled: python leave_jobs.py year-start)
     today = today or date.today()
@@ -624,12 +608,12 @@ def run_year_start(year, ran_by="system", today=None):
     if today < date(year, 1, 1):
         return {"error": f"The {year} reset can only run from 1 January {year}."}
     key = f"year-start-{year}"
-    plan = _year_plan(year)
     conn = db.get_conn()
     try:
-        if conn.execute("SELECT 1 FROM leave_runs WHERE key = ?", (key,)).fetchone():
-            return {"error": f"The {year} reset has already run."}
         with conn:   # everyone or no one, and the run is recorded in the same transaction
+            if not _claim_run(conn, key, ran_by):
+                return {"error": f"The {year} reset has already run."}
+            plan = _year_plan(year)           # read after the rows are held, so no booking or approval is in between
             for p in plan:
                 rows = []
                 if p["casual_lapsing"]:
@@ -649,7 +633,7 @@ def run_year_start(year, ran_by="system", today=None):
                                     VALUES (?, ?, ?, ?, ?, ?)""", (p["id"], leave_type, days, kind, reason, ran_by))
                 conn.execute("UPDATE employees SET casual_balance = ?, sick_balance = ?, paid_balance = ? WHERE id = ?",
                              (p["casual_after"], p["sick_after"], p["paid_after"], p["id"]))
-            conn.execute("INSERT INTO leave_runs (key, ran_by, people) VALUES (?, ?, ?)", (key, ran_by, len(plan)))
+            conn.execute("UPDATE leave_runs SET people = ? WHERE key = ?", (len(plan), key))
     finally:
         conn.close()
     return {"success": True, "year": year, "people": len(plan)}
@@ -716,18 +700,18 @@ def run_month_accrual(year, month, ran_by="system", today=None):
     plan = [p for p in _accrual_plan(year, month) if p["days"] > 0]
     conn = db.get_conn()
     try:
-        if conn.execute("SELECT 1 FROM leave_runs WHERE key = ?", (key,)).fetchone():
-            return {"error": f"{_month_label(year, month)} has already been credited."}
         with conn:   # everyone or no one, and the run is recorded in the same transaction
+            if not _claim_run(conn, key, ran_by):
+                return {"error": f"{_month_label(year, month)} has already been credited."}
             for p in plan:
-                conn.execute("UPDATE employees SET paid_balance = ROUND(paid_balance + ?, 2) WHERE id = ?",
+                conn.execute("UPDATE employees SET paid_balance = ROUND((paid_balance + ?)::numeric, 2) WHERE id = ?",
                              (p["days"], p["id"]))
                 reason = f"Paid leave earned in {_month_label(year, month)}"
                 if p["days_employed"] < p["days_in_month"]:
                     reason += f", pro-rated: {p['days_employed']} of {p['days_in_month']} days"
                 conn.execute("""INSERT INTO leave_adjustments (emp_id, leave_type, days, kind, reason, changed_by)
                                 VALUES (?, ?, ?, 'accrual', ?, ?)""", (p["id"], PAID, p["days"], reason, ran_by))
-            conn.execute("INSERT INTO leave_runs (key, ran_by, people) VALUES (?, ?, ?)", (key, ran_by, len(plan)))
+            conn.execute("UPDATE leave_runs SET people = ? WHERE key = ?", (len(plan), key))
     finally:
         conn.close()
     return {"success": True, "month": _month_label(year, month), "people": len(plan),

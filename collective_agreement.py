@@ -47,38 +47,6 @@ RULES = ("These articles are from the company's collective agreement (convention
          "their job title.")
 
 
-def init_agreement():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS collective_agreements (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                original_name TEXT NOT NULL DEFAULT '',
-                media_type TEXT NOT NULL,
-                size_bytes INTEGER NOT NULL,
-                sha256 TEXT NOT NULL,
-                file_name TEXT,                  -- the random name on disk; NULL once replaced or removed
-                sections INTEGER NOT NULL,
-                text_status TEXT NOT NULL,       -- ready, or partial (a scan that Claude read only the start of)
-                status TEXT NOT NULL DEFAULT 'current',   -- current, replaced or removed
-                uploaded_by TEXT NOT NULL,
-                uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                ended_by TEXT,
-                ended_at TEXT
-            )""")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS agreement_sections (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                agreement_id INTEGER NOT NULL REFERENCES collective_agreements(id),
-                ord INTEGER NOT NULL,
-                title TEXT NOT NULL,
-                text TEXT NOT NULL,
-                vector_json TEXT NOT NULL
-            )""")
-    conn.close()
-
-
 # ---------- the text, cut into articles ----------
 
 def check_upload(data):
@@ -238,7 +206,7 @@ def add(hr_id, name, data, original_name=""):
         with conn:
             old = conn.execute("SELECT id, file_name FROM collective_agreements WHERE status = 'current'").fetchall()
             for r in old:                       # the one it replaces: kept as a line of history, its file and text deleted
-                conn.execute("UPDATE collective_agreements SET status = 'replaced', file_name = NULL, ended_by = ?, ended_at = CURRENT_TIMESTAMP "
+                conn.execute("UPDATE collective_agreements SET status = 'replaced', file_name = NULL, ended_by = ?, ended_at = now_text() "
                              "WHERE id = ?", (hr_id, r["id"]))
                 conn.execute("DELETE FROM agreement_sections WHERE agreement_id = ?", (r["id"],))
             agreement_id = conn.execute(
@@ -267,7 +235,7 @@ def remove(hr_id):
             row = conn.execute("SELECT id, file_name FROM collective_agreements WHERE status = 'current'").fetchone()
             if row is None:
                 return {"error": "There is no collective agreement to remove."}
-            conn.execute("UPDATE collective_agreements SET status = 'removed', file_name = NULL, ended_by = ?, ended_at = CURRENT_TIMESTAMP WHERE id = ?",
+            conn.execute("UPDATE collective_agreements SET status = 'removed', file_name = NULL, ended_by = ?, ended_at = now_text() WHERE id = ?",
                          (hr_id, row["id"]))
             conn.execute("DELETE FROM agreement_sections WHERE agreement_id = ?", (row["id"],))
     finally:

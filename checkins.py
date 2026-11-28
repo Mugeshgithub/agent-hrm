@@ -28,23 +28,6 @@ FIRST_WEEK_WINDOW_DAYS = 7              # a first-week message is only sent in t
 TRIAL_REMINDER_DAYS = 14
 
 
-def init_checkins():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS onboarding_reminders (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                emp_id TEXT NOT NULL REFERENCES employees(id),
-                kind TEXT NOT NULL,
-                key TEXT NOT NULL,                 -- the day (chase) or what it is about (trial end date): one per emp, kind and key
-                sent_on TEXT NOT NULL,
-                ran_by TEXT,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE (emp_id, kind, key)
-            )""")
-    conn.close()
-
-
 def _rows(sql, params=()):
     return onboarding._rows(sql, params)
 

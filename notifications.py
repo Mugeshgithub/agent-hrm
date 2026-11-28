@@ -2,21 +2,6 @@
 from db import get_conn
 
 
-def init_notifications():
-    conn = get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS notifications (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                employee_id TEXT NOT NULL,
-                message TEXT NOT NULL,
-                is_read INTEGER DEFAULT 0,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-    conn.close()
-
-
 def notify_decision(request_id, decision, reason, manager_name):
     # find who the request belongs to, and its dates
     conn = get_conn()

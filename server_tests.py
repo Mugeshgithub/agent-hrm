@@ -13,12 +13,12 @@ import threading
 import types
 from datetime import date, timedelta
 
-os.environ["HRM_DB"] = os.path.join(tempfile.mkdtemp(), "server_test_hr.db")
 os.environ["HRM_FILES_DIR"] = tempfile.mkdtemp()                       # documents go to a throwaway folder
 os.environ["HRM_DEMO_LOGIN"] = "1"                                      # the tests sign in with the demo picker; the password tests turn it off
 os.environ["LANGFUSE_PUBLIC_KEY"] = ""                                  # the fake model calls below are never traced, even with keys in .env
 import db
-db.DB_PATH = os.environ["HRM_DB"]
+import testdb
+testdb.use("server")          # its own schema in the test database, dropped at the end
 
 from fastapi.testclient import TestClient
 import application_summary
@@ -171,7 +171,7 @@ def every_page_look_by_hr_is_recorded_and_nobody_elses_is():
         assert hr.get(path).status_code == 200 and len(rows()) == 1, path                       # again within 10 minutes: one look
         conn = db.get_conn()
         with conn:
-            conn.execute("UPDATE hr_views SET viewed_at = datetime('now', '-11 minutes')")
+            conn.execute("UPDATE hr_views SET viewed_at = text_at('-11 minutes')")
         conn.close()
         assert hr.get(path).status_code == 200 and len(rows()) == 2, path                       # later: another look
     clear()
@@ -938,7 +938,7 @@ def hr_edits_the_policy_everyone_reads_the_edited_handbook_and_nobody_else_can_c
     conn = db.get_conn()
     with conn:
         conn.execute("DELETE FROM policy_versions")
-        conn.execute("DELETE FROM sqlite_sequence WHERE name = 'policy_versions'")
+        conn.execute("ALTER TABLE policy_versions ALTER COLUMN id RESTART")
     conn.close()
     hr = as_person("H001")
     start = hr.get("/api/hr/policy").json()
@@ -1772,7 +1772,7 @@ def a_production_server_refuses_to_start_with_the_demo_picker_or_without_a_secre
     assert ["HRM_SESSION_SECRET" in p for p in server.production_problems({"HRM_ENV": "production"})] == [True]
 
     def start(**env):
-        settings = {**os.environ, "HRM_DB": os.path.join(tempfile.mkdtemp(), "start.db"), "HRM_DEMO_LOGIN": "", "HRM_SESSION_SECRET": "", **env}
+        settings = {**os.environ, "HRM_DEMO_LOGIN": "", "HRM_SESSION_SECRET": "", **env}
         return subprocess.run([sys.executable, "-c", "import server"], env=settings, capture_output=True, text=True,
                               cwd=os.path.dirname(os.path.abspath(__file__)), timeout=120)
     demo = start(HRM_ENV="production", HRM_SESSION_SECRET="x" * 32, HRM_DEMO_LOGIN="1")

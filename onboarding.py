@@ -37,37 +37,6 @@ TEMPLATE = [
 LATE_STEPS = {"checkin"}       # steps that only wait on someone from their due date (a week after the start), not from the day of hiring
 
 
-def init_onboarding():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS onboardings (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                emp_id TEXT NOT NULL UNIQUE REFERENCES employees(id),
-                start_date TEXT NOT NULL,
-                created_by TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-        for column in ("cancelled_at", "cancelled_by", "cancel_reason"):       # a hire who never started
-            db.add_column_if_missing(conn, "onboardings", column, "TEXT")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS onboarding_steps (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                onboarding_id INTEGER NOT NULL REFERENCES onboardings(id),
-                position INTEGER NOT NULL,
-                step_key TEXT NOT NULL,
-                title TEXT NOT NULL,
-                detail TEXT NOT NULL,
-                owner TEXT NOT NULL,
-                due_date TEXT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'todo',
-                done_by TEXT,
-                done_at TEXT,
-                note TEXT NOT NULL DEFAULT ''
-            )""")
-    conn.close()
-
-
 def _log(conn, emp_id, actor_id, field, old, new, reason):
     # the same change history as the employee record (employee_changes), so HR reads it in one place
     conn.execute("""INSERT INTO employee_changes (emp_id, changed_by, field, old_value, new_value, reason)
@@ -182,7 +151,7 @@ def complete_by_new_hire(emp_id, step_id, note="", conn=None):
     conn = conn or db.get_conn()
     try:
         with conn if own else _Nothing():
-            conn.execute("""UPDATE onboarding_steps SET status = 'done', done_by = ?, done_at = CURRENT_TIMESTAMP, note = ?
+            conn.execute("""UPDATE onboarding_steps SET status = 'done', done_by = ?, done_at = now_text(), note = ?
                             WHERE id = ?""", (emp_id, note, step_id))
             _log(conn, emp_id, emp_id, f"onboarding: {rows[0]['title']}", TODO, DONE, note or "Done by the new hire")
     finally:
@@ -221,7 +190,7 @@ def cancel(hr_id, emp_id, reason, today=None):
     conn = db.get_conn()
     try:
         with conn:
-            conn.execute("""UPDATE onboardings SET cancelled_at = CURRENT_TIMESTAMP, cancelled_by = ?, cancel_reason = ?
+            conn.execute("""UPDATE onboardings SET cancelled_at = now_text(), cancelled_by = ?, cancel_reason = ?
                             WHERE emp_id = ?""", (hr_id, reason.strip(), emp_id))
             conn.execute("UPDATE profiles SET end_date = ? WHERE emp_id = ?", (yesterday, emp_id))   # never started: no access
             welcome._revoke_active(conn, emp_id, welcome._now(None))
@@ -302,7 +271,7 @@ def _change(actor_id, step_id, action, new_status, allowed_from, reason, needs_r
                 conn.execute("UPDATE onboarding_steps SET status = ?, done_by = NULL, done_at = NULL, note = ? WHERE id = ?",
                              (TODO, "", step_id))
             else:
-                conn.execute("""UPDATE onboarding_steps SET status = ?, done_by = ?, done_at = CURRENT_TIMESTAMP, note = ?
+                conn.execute("""UPDATE onboarding_steps SET status = ?, done_by = ?, done_at = now_text(), note = ?
                                 WHERE id = ?""", (new_status, actor_id, reason, step_id))
             _log(conn, step["emp_id"], actor_id, f"onboarding: {step['title']}", step["status"], new_status,
                  reason or "Marked done")

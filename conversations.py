@@ -10,10 +10,9 @@
 #   daily_spend            what each person's messages cost today (UTC), added after every message: the daily cap holds across conversations
 #                          and copies of the server
 # Every query names the tenant AND the user: another person's conversation or card id finds nothing.
-# Plain SQL that SQLite and Postgres both run (the Postgres move changes only the id columns and the connection, in db.py).
 import json
 import os
-import sqlite3
+import db
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -56,71 +55,12 @@ class Conversation:
     restarted: bool = False          # the history was rebuilt from the summary: the model's history starts again from the next saved message
 
 
-def init_conversations():
-    conn = get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS conversations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                tenant_id TEXT NOT NULL,
-                user_id TEXT NOT NULL,
-                channel TEXT NOT NULL,                  -- 'assistant', or 'welcome' for a welcome-link session
-                status TEXT NOT NULL DEFAULT 'active',  -- active, closed
-                session_id TEXT NOT NULL,
-                summary TEXT,
-                history_from INTEGER NOT NULL DEFAULT 0,   -- the first message sent to Claude; the ones before are in the summary
-                usage TEXT NOT NULL DEFAULT '{}',
-                busy_until TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-        """)
-        # one active conversation per person and assistant: two first messages at once cannot both start one
-        conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS conversations_one_active ON conversations (tenant_id, user_id, channel)
-                        WHERE status = 'active'""")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS conversation_messages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                conversation_id INTEGER NOT NULL REFERENCES conversations(id),
-                role TEXT NOT NULL,              -- 'user' or 'assistant', as sent to Claude
-                content TEXT NOT NULL,           -- JSON: a string, or the blocks (text, tool_use, tool_result)
-                created_at TEXT NOT NULL
-            )
-        """)
-        conn.execute("CREATE INDEX IF NOT EXISTS conversation_messages_by_conversation ON conversation_messages (conversation_id, id)")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS pending_actions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                conversation_id INTEGER NOT NULL REFERENCES conversations(id),
-                tenant_id TEXT NOT NULL,
-                user_id TEXT NOT NULL,
-                action TEXT NOT NULL,            -- the tool: apply_leave, cancel_leave, decide_leave, ...
-                payload TEXT NOT NULL,           -- JSON: the whole card, every item on it
-                status TEXT NOT NULL DEFAULT 'pending',    -- pending, confirmed, cancelled, expired
-                created_at TEXT NOT NULL,
-                expires_at TEXT NOT NULL,
-                decided_at TEXT
-            )
-        """)
-        conn.execute("CREATE INDEX IF NOT EXISTS pending_actions_by_conversation ON pending_actions (conversation_id, status)")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS daily_spend (
-                tenant_id TEXT NOT NULL,
-                user_id TEXT NOT NULL,
-                day TEXT NOT NULL,               -- UTC date, 2026-11-22
-                dollars REAL NOT NULL DEFAULT 0,
-                PRIMARY KEY (tenant_id, user_id, day)
-            )
-        """)
-    conn.close()
-
-
 def now_utc():
     return datetime.now(timezone.utc)
 
 
 def stamp(moment):
-    # one text format everywhere, so times compare as text in SQLite and Postgres alike
+    # one text format everywhere, so times compare as text
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -191,7 +131,7 @@ def open_conversation(user_id, start, channel=ASSISTANT, role=None, tenant=TENAN
                                      VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                                   (tenant, user_id, channel, session_id, summary, busy,
                                    stamp(now), stamp(now))).lastrowid
-    except sqlite3.IntegrityError:      # the one-active index: another request started this person's conversation at the same moment
+    except db.IntegrityError:      # the one-active index: another request started this person's conversation at the same moment
         return None
     finally:
         conn.close()
@@ -234,6 +174,31 @@ def spent_today(tenant, user_id, now=None):
                        (tenant, user_id, _day(now))).fetchone()
     conn.close()
     return row["dollars"] if row else 0.0
+
+
+RESERVE = 0.05      # dollars claimed for a message before it is answered (a message costs about a cent); settled to its real cost after
+
+
+def claim_spend(tenant, user_id, cap, now=None):
+    """Claim a message's share of today's cap before calling the model, in ONE statement: of the messages a person sends at the same moment
+    (two assistants, several copies), each sees what the others claimed. Returns the day it was claimed on, or None: the cap is reached."""
+    day = _day(now)
+    conn = get_conn()
+    with conn:
+        conn.execute("INSERT INTO daily_spend (tenant_id, user_id, day) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", (tenant, user_id, day))
+        won = conn.execute("UPDATE daily_spend SET dollars = dollars + ? WHERE tenant_id = ? AND user_id = ? AND day = ? AND dollars < ?",
+                           (RESERVE, tenant, user_id, day, cap)).rowcount
+    conn.close()
+    return day if won else None
+
+
+def settle_spend(tenant, user_id, day, dollars):
+    """The message is answered (or failed): its claim becomes what it cost, on the day it was claimed."""
+    conn = get_conn()
+    with conn:
+        conn.execute("UPDATE daily_spend SET dollars = GREATEST(0, dollars + ?) WHERE tenant_id = ? AND user_id = ? AND day = ?",
+                     (dollars - RESERVE, tenant, user_id, day))
+    conn.close()
 
 
 def add_spend(tenant, user_id, dollars, now=None):

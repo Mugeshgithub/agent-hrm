@@ -264,7 +264,7 @@ def add_note(app_id, note):
         return {"error": "The note is empty."}
     if len(note) > MAX_NOTE:
         note = note[:MAX_NOTE].rstrip() + "…"
-    today = _rows("SELECT COUNT(*) AS n FROM candidate_notes WHERE application_id = ? AND created_at >= datetime('now', '-1 day')", (app_id,))[0]["n"]
+    today = _rows("SELECT COUNT(*) AS n FROM candidate_notes WHERE application_id = ? AND created_at >= text_at('-1 day')", (app_id,))[0]["n"]
     waiting = _rows("SELECT COUNT(*) AS n FROM candidate_notes WHERE application_id = ? AND handled_at IS NULL", (app_id,))[0]["n"]
     if today >= NOTES_PER_DAY or waiting >= OPEN_NOTES:
         return {"error": "Too many notes are waiting for HR from this person. Tell them HR has several already and will read them."}
@@ -435,7 +435,7 @@ def handle_note(actor_id, note_id):
     conn = db.get_conn()
     try:
         with conn:
-            conn.execute("UPDATE candidate_notes SET handled_by = ?, handled_at = CURRENT_TIMESTAMP WHERE id = ? AND handled_at IS NULL", (actor_id, note_id))
+            conn.execute("UPDATE candidate_notes SET handled_by = ?, handled_at = now_text() WHERE id = ? AND handled_at IS NULL", (actor_id, note_id))
             conn.execute("INSERT INTO application_events (application_id, actor_id, event, reason) VALUES (?, ?, 'note handled', 'Read the candidate''s note')",
                          (rows[0]["application_id"], actor_id))
     finally:

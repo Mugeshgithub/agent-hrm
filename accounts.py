@@ -29,47 +29,13 @@ MAX_WRONG = 5
 LOCK_MINUTES = 15
 MIN_LENGTH = 12
 MAX_LENGTH = 128
-FORMAT = "%Y-%m-%d %H:%M:%S"          # UTC, same shape as SQLite's CURRENT_TIMESTAMP, so it sorts as text
+FORMAT = "%Y-%m-%d %H:%M:%S"          # UTC, same shape as the database's now_text(), so it sorts as text
 SCRYPT = {"n": 2 ** 15, "r": 8, "p": 1}  # about 50 ms and 32 MB a check: slow for someone guessing, quick for a person
 WRONG = "That email and password don't match."   # the same words whether the email is unknown, has no password yet, or the password is wrong
 
 
 def demo_login():
     return os.getenv("HRM_DEMO_LOGIN") == "1"
-
-
-def init_accounts():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS logins (
-                emp_id TEXT PRIMARY KEY REFERENCES employees(id),
-                password_hash TEXT,                  -- scrypt$n$r$p$salt$hash; NULL until the person sets one
-                password_set_at TEXT,
-                wrong_tries INTEGER NOT NULL DEFAULT 0,
-                locked_until TEXT,
-                session_version INTEGER NOT NULL DEFAULT 1,
-                last_login_at TEXT
-            )""")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS password_links (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                emp_id TEXT NOT NULL REFERENCES employees(id),
-                token_hash TEXT NOT NULL UNIQUE,
-                created_by TEXT NOT NULL,           -- an HR person's id, or 'server' for the first link from the command line
-                created_at TEXT NOT NULL,
-                expires_at TEXT NOT NULL,
-                used_at TEXT,
-                revoked_at TEXT
-            )""")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS login_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                emp_id TEXT NOT NULL,
-                event TEXT NOT NULL,                 -- link_issued, password_set, signed_in, wrong_password, locked
-                at TEXT NOT NULL
-            )""")
-    conn.close()
 
 
 def _now(now):
@@ -220,7 +186,7 @@ def set_password(token, password, now=None):
     try:
         with conn:
             conn.execute("UPDATE password_links SET used_at = ? WHERE id = ?", (stamp, link["id"]))
-            conn.execute("INSERT OR IGNORE INTO logins (emp_id) VALUES (?)", (link["emp_id"],))
+            conn.execute("INSERT INTO logins (emp_id) VALUES (?) ON CONFLICT DO NOTHING", (link["emp_id"],))
             # a new password: unlocked, and every older session ends
             conn.execute("""UPDATE logins SET password_hash = ?, password_set_at = ?, wrong_tries = 0, locked_until = NULL,
                             session_version = session_version + 1, last_login_at = ? WHERE emp_id = ?""",
@@ -243,11 +209,13 @@ def sign_in(email, password, now=None):
         if len(rows) != 1 or not rows[0]["password_hash"]:
             password_matches(password or "", _DUMMY)       # the same time as a real check
             return {"error": WRONG, "status": 401}
-        account = rows[0]
-        if account["locked_until"] and account["locked_until"] > now.strftime(FORMAT):
-            return {"error": f"Too many wrong passwords. Try again after {account['locked_until'][11:16]} UTC, or ask HR for a new link.",
-                    "status": 429}
         with conn:
+            # the login's row is held while the password is checked: guesses sent at the same moment are checked one by one, and all count
+            account = conn.execute("""SELECT emp_id AS id, password_hash, wrong_tries, locked_until, session_version FROM logins
+                                      WHERE emp_id = ? FOR UPDATE""", (rows[0]["id"],)).fetchone()
+            if account["locked_until"] and account["locked_until"] > now.strftime(FORMAT):
+                return {"error": f"Too many wrong passwords. Try again after {account['locked_until'][11:16]} UTC, or ask HR for a new link.",
+                        "status": 429}
             if not password_matches(password or "", account["password_hash"]):
                 wrong = account["wrong_tries"] + 1
                 locked = (now + timedelta(minutes=LOCK_MINUTES)).strftime(FORMAT) if wrong >= MAX_WRONG else None
@@ -293,11 +261,10 @@ def status(hr_id, emp_id, now=None):
 
 
 if __name__ == "__main__":
-    # python accounts.py link H001: the first HR person's link, printed here (HRM_DB picks the database, HRM_APP_URL the address)
+    # python accounts.py link H001: the first HR person's link, printed here (DATABASE_URL picks the database, HRM_APP_URL the address)
+    db.load_env()
     if len(sys.argv) != 3 or sys.argv[1] != "link":
         sys.exit("Usage: python accounts.py link <employee id>")
-    db.DB_PATH = os.getenv("HRM_DB", db.DB_PATH)
-    init_accounts()
     result = first_link(sys.argv[2].upper(), os.getenv("HRM_APP_URL", "http://localhost:3000"))
     if "error" in result:
         sys.exit(result["error"])

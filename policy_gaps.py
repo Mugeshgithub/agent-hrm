@@ -81,28 +81,6 @@ def scrub(text, names=()):
     return t[:TOPIC_MAX].strip()
 
 
-def init_gaps():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS policy_gaps (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                topic TEXT NOT NULL,                 -- the first wording, scrubbed
-                examples_json TEXT NOT NULL,         -- up to EXAMPLES_KEPT different wordings, scrubbed
-                vector_json TEXT,                    -- the topic's embedding, to group by meaning; NULL if there was none
-                asks INTEGER NOT NULL DEFAULT 1,     -- since it was opened (or opened again)
-                first_asked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                last_asked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                status TEXT NOT NULL DEFAULT 'open', -- open, dismissed or fixed
-                closed_by TEXT,
-                closed_at TEXT,
-                closed_note TEXT,
-                reopened_at TEXT
-                -- no employee column, on purpose
-            )""")
-    conn.close()
-
-
 def _words(text):
     return {w for w in re.findall(r"[a-zà-ÿ]{3,}", text.lower()) if w not in STOP}
 
@@ -163,10 +141,10 @@ def record(question):
             if topic.lower() not in {e.lower() for e in examples} and len(examples) < EXAMPLES_KEPT:
                 examples.append(topic)
             if row["status"] == "fixed":                        # marked fixed, and people still get "the policy doesn't say"
-                conn.execute("UPDATE policy_gaps SET status = 'open', asks = 1, examples_json = ?, last_asked_at = CURRENT_TIMESTAMP, "
-                             "reopened_at = CURRENT_TIMESTAMP WHERE id = ?", (json.dumps(examples), row["id"]))
+                conn.execute("UPDATE policy_gaps SET status = 'open', asks = 1, examples_json = ?, last_asked_at = now_text(), "
+                             "reopened_at = now_text() WHERE id = ?", (json.dumps(examples), row["id"]))
                 return {"recorded": True, "gap_id": row["id"], "reopened": True}
-            conn.execute("UPDATE policy_gaps SET asks = asks + 1, examples_json = ?, last_asked_at = CURRENT_TIMESTAMP WHERE id = ?",
+            conn.execute("UPDATE policy_gaps SET asks = asks + 1, examples_json = ?, last_asked_at = now_text() WHERE id = ?",
                          (json.dumps(examples), row["id"]))
             return {"recorded": True, "gap_id": row["id"]}
     finally:
@@ -247,7 +225,7 @@ def close(hr_id, gap_id, status, note=""):
                 return {"error": "No question with that ID."}
             if row["status"] != "open":
                 return {"error": "That question is already closed."}
-            conn.execute("UPDATE policy_gaps SET status = ?, closed_by = ?, closed_at = CURRENT_TIMESTAMP, closed_note = ? WHERE id = ?",
+            conn.execute("UPDATE policy_gaps SET status = ?, closed_by = ?, closed_at = now_text(), closed_note = ? WHERE id = ?",
                          (status, hr_id, (note or "").strip()[:300], gap_id))
     finally:
         conn.close()

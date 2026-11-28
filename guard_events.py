@@ -20,25 +20,6 @@ import db
 OUTCOMES = ("retried_ok", "retried_unfixed", "safe_reply", "replaced")
 
 
-def init_events():
-    conn = db.get_conn()
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS guard_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,   -- UTC
-                turn TEXT NOT NULL,                  -- one id per answer: several guards can act on the same one
-                employee_id TEXT,
-                role TEXT,
-                guard TEXT NOT NULL,                 -- citation, number, grounding, genuine, search, contract, booking, ...
-                outcome TEXT NOT NULL,               -- see OUTCOMES
-                detail TEXT,                         -- JSON: article numbers, or a count; never the rejected reply
-                trace_id TEXT                        -- the Langfuse trace, when tracing is on
-            )""")
-        conn.execute("CREATE INDEX IF NOT EXISTS guard_events_at ON guard_events (at)")
-    conn.close()
-
-
 class Turn:
     """What the guards did during one answer. agent.py calls retried() and ended() as they act, then write() once the reply is final."""
 
@@ -101,13 +82,13 @@ def per_day(days=30):
     retry rate = answers where a guard asked again / answers; safe-reply rate = answers that ended in the safe reply / answers."""
     conn = db.get_conn()
     since = f"-{int(days)} days"
-    rows = conn.execute("""SELECT date(at) AS day, guard, outcome, COUNT(*) AS n FROM guard_events
-                           WHERE at >= datetime('now', ?) GROUP BY day, guard, outcome ORDER BY day, guard, outcome""", (since,)).fetchall()
-    turns = conn.execute("""SELECT date(at) AS day, COUNT(DISTINCT turn) AS retried,     -- every outcome comes after one retry
+    rows = conn.execute("""SELECT substr(at, 1, 10) AS day, guard, outcome, COUNT(*) AS n FROM guard_events
+                           WHERE at >= text_at(?) GROUP BY day, guard, outcome ORDER BY day, guard, outcome""", (since,)).fetchall()
+    turns = conn.execute("""SELECT substr(at, 1, 10) AS day, COUNT(DISTINCT turn) AS retried,     -- every outcome comes after one retry
                                    COUNT(DISTINCT CASE WHEN outcome = 'safe_reply' THEN turn END) AS safe
-                            FROM guard_events WHERE at >= datetime('now', ?) GROUP BY day""", (since,)).fetchall()
-    answers = conn.execute("""SELECT date(created_at) AS day, COUNT(*) AS n FROM chat_messages
-                              WHERE role = 'assistant' AND created_at >= datetime('now', ?) GROUP BY day""", (since,)).fetchall()
+                            FROM guard_events WHERE at >= text_at(?) GROUP BY day""", (since,)).fetchall()
+    answers = conn.execute("""SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n FROM chat_messages
+                              WHERE role = 'assistant' AND created_at >= text_at(?) GROUP BY day""", (since,)).fetchall()
     conn.close()
     report = {}
     for r in rows:

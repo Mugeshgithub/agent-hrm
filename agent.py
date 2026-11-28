@@ -19,8 +19,8 @@ from roles import tools_for, allowed
 from db import init_db
 import conversations
 from conversations import Conversation, fresh_usage
-from memory import init_memory, init_summaries, save_message, build_context, load_recent
-from notifications import init_notifications, notify_decision, notify_ticket_reply, show_unread
+from memory import save_message, build_context, load_recent
+from notifications import notify_decision, notify_ticket_reply, show_unread
 from policy import search_policy, embed as embed_texts
 import application_summary
 import app_clock
@@ -1388,25 +1388,25 @@ def handle_message(user_text):
                  "Please start a new one with 'login' or contact HR.")
         print(f"\nAgent: {reply}")
         return reply
-    if conversations.spent_today(c.tenant, c.user_id) >= MAX_COST_PER_DAY:
+    if not (claimed := conversations.claim_spend(c.tenant, c.user_id, MAX_COST_PER_DAY)):
         reply = "You have reached today's usage limit for the assistant. It resets at midnight (UTC); for anything urgent, contact HR."
         print(f"\nAgent: {reply}")
         return reply
 
     spent = cost_so_far()      # what this message costs is added to the person's day below
-    # keep the chat short mid-session: rebuild from the database when it grows
-    if len(c.messages) > 20:
-        c.summary, c.messages = build_context(c.user_id, client, MODEL)
-        c.stored, c.restarted = 0, True
-
-    # the days the person names by their weekday ("next Thursday and Friday") are worked out by code and given with the message (date_check.py);
-    # the saved message, which the person sees again, is only what they typed
-    c.messages.append({"role": "user", "content": user_text + date_check.dates_note(user_text, app_clock.today())})
-    save_message(c.user_id, "user", user_text)
     try:
+        # keep the chat short mid-session: rebuild from the database when it grows
+        if len(c.messages) > 20:
+            c.summary, c.messages = build_context(c.user_id, client, MODEL)
+            c.stored, c.restarted = 0, True
+
+        # the days the person names by their weekday ("next Thursday and Friday") are worked out by code and given with the message (date_check.py);
+        # the saved message, which the person sees again, is only what they typed
+        c.messages.append({"role": "user", "content": user_text + date_check.dates_note(user_text, app_clock.today())})
+        save_message(c.user_id, "user", user_text)
         return answer_turn(user_text)
     finally:     # counted even when the answer failed half-way: those calls were paid for
-        conversations.add_spend(c.tenant, c.user_id, cost_so_far() - spent)
+        conversations.settle_spend(c.tenant, c.user_id, claimed, cost_so_far() - spent)
 
 
 def chat():
@@ -1445,15 +1445,8 @@ def chat():
 
 if __name__ == "__main__":
     init_db()                 # creates tables if missing; never wipes existing data
-    init_memory()             # creates the chat_messages table if missing
-    init_summaries()          # creates the chat_summaries table if missing
-    init_notifications()      # creates the notifications table if missing
-    payslips.init_payslips()  # creates the payslip tables if missing
     payslips.seed_payslips()  # sample data for now; later replaced by PDF import or a payroll feed
     import hr_queries, employees, leave_admin
     hr_queries.init_profiles()   # job details, used by lookup_colleague
-    employees.init_records()
     leave_admin.init_leave_admin()   # public holidays and the balance history
-    guard_events.init_events()       # one row each time a guard acts on a reply
-    conversations.init_conversations()   # the daily spend
     chat()
