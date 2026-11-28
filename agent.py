@@ -111,9 +111,13 @@ def cost_so_far():
 
 def grounding_model(system, text):
     """One call of the grounding check (policy_grounding.py): a prompt and the text, no tools. Its cost counts in this conversation's."""
-    response = grounding_client.messages.create(model=GROUNDING_MODEL, max_tokens=3000, system=system, output_config={"effort": "medium"},
+    # the check's instructions are the same on every call: cached (about 900 tokens, above Haiku 5.5's 512-token minimum)
+    response = grounding_client.messages.create(model=GROUNDING_MODEL, max_tokens=3000, output_config={"effort": "medium"},
+                                                system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
                                                 messages=[{"role": "user", "content": text}])
-    convo().usage["check_cost"] += (response.usage.input_tokens * GROUNDING_PRICE_IN + response.usage.output_tokens * GROUNDING_PRICE_OUT) / 1_000_000
+    u = response.usage            # cache writes cost 1.25x the input price and cache reads 0.1x, like the agent's (PRICE_CACHE_WRITE, PRICE_CACHE_READ)
+    convo().usage["check_cost"] += ((u.input_tokens + 1.25 * (u.cache_creation_input_tokens or 0) + 0.1 * (u.cache_read_input_tokens or 0))
+                                    * GROUNDING_PRICE_IN + u.output_tokens * GROUNDING_PRICE_OUT) / 1_000_000
     return "".join(b.text for b in response.content if b.type == "text")
 
 

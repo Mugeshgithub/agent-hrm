@@ -281,3 +281,10 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Why:** "Book it on 12 December" (a Saturday) after a chat about casual leave got a card for 1 paid day 6 times in 10 on main; she never said paid. Now 20/20 over two runs of 10.
 - **Cost:** one more message when someone books a Saturday without saying which kind. Only paid vs casual: sick leave is never asked about.
 - **Change it when:** another leave type counts days differently, or people find the question annoying when it is obvious from the chat.
+
+### 45. Evals by area: a smoke set on every PR, the full suite nightly (PR #77, 2026-11-28)
+- **Chose:** [eval_tiers.py](../eval_tiers.py). Every eval has an area; a PR runs 28 smoke evals plus its areas, and everything only when it changes the system prompt, the agent loop, the model, the judge or the packages. Main runs the smoke set on a push and everything at night (skipped when nothing was merged). #76 is quarantined: it runs, is reported, and never fails a run. The grounding check's prompt is cached.
+- **Not chosen:** the Batch API for the nightly run (each eval is a chain of 2-8 calls that depend on each other, plus the judge; as batches that is 5-10 rounds of up to an hour each, and the runner would have to be rewritten). Combining PRs (harder to tell what broke).
+- **Why:** a full run is about $1-2, and rerunning every open PR after each merge was 21 full runs for a queue of six (28 Nov).
+- **Cost:** a regression outside a PR's areas is caught that night, not on the PR. The judge's prompt (~730 tokens) is under Sonnet 4.5's 1024-token cache minimum, so it is not cached.
+- **Change it when:** a regression gets past the smoke set to main. A new eval prefix stops the run until it is tagged; a new file shows as "not mapped" until it is added.

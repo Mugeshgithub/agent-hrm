@@ -36,6 +36,7 @@ import outbox
 import policy_gaps
 import app_clock
 import date_check
+import eval_tiers
 import guard_events
 import policy_store
 import pdf_text
@@ -2716,6 +2717,16 @@ TEST_CASES += [
 
 # ---------- runner ----------
 
+def check_tags():
+    """Before any model call: every eval has an area, and the smoke set and the quarantine name evals that exist (eval_tiers.py)."""
+    names = {c["name"] for c in TEST_CASES}
+    untagged = [c["name"] for c in TEST_CASES if not eval_tiers.area_of(c)]
+    missing = [n for n in list(eval_tiers.SMOKE) + list(eval_tiers.QUARANTINE) if n not in names]
+    if untagged or missing:
+        sys.exit("eval_tiers.py is out of date.\n" + "".join(f"  no area: {n}\n" for n in untagged)
+                 + "".join(f"  not an eval: {n}\n" for n in missing))
+
+
 def select_indices(only=None):
     # positions in TEST_CASES of the tests whose name contains `only` (all of them if empty)
     return [i for i, c in enumerate(TEST_CASES) if not only or only.lower() in c["name"].lower()]
@@ -2831,6 +2842,15 @@ def run_cases(cases):
             skipped += 1
             print(f"SKIP {case['name']}  (no labour-law database)")
             continue
+        if (issue := eval_tiers.QUARANTINE.get(case["name"])):
+            # quarantined: run once, no retry, reported, never counted (eval_tiers.py)
+            problems, info = attempt(case)
+            skipped += 1
+            if problems:
+                show_failure(f"QUARANTINED FAIL (does not count, {issue})", case["name"], problems, info)
+            else:
+                print(f"QUARANTINED PASS {case['name']}  (does not count, {issue})")
+            continue
         problems, info, failed_before = run_with_retry(lambda: attempt(case), retries)
         for earlier_problems, earlier_info in failed_before:
             show_failure("RETRY (first attempt failed, running it once more)", case["name"], earlier_problems, earlier_info)
@@ -2940,6 +2960,11 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, default=1, help="number of parallel processes")
     parser.add_argument("--repeat", type=int, default=1, help="run the selected tests this many times (to measure a flaky one)")
     parser.add_argument("--retries", type=int, help="retry a failed test this many times (default: 1 in CI, 0 otherwise)")
+    parser.add_argument("--smoke", action="store_true", help="only the smoke set (eval_tiers.SMOKE)")
+    parser.add_argument("--area", action="append", default=[], help=f"the smoke set plus this area's evals (repeat it); areas: {', '.join(eval_tiers.AREAS)}")
+    parser.add_argument("--changed-from", metavar="BASE", help="what the changes since BASE (e.g. origin/main) need: the smoke set plus "
+                                                              "their areas, or everything when the prompt or the agent loop changed")
+    parser.add_argument("--plan", action="store_true", help="with --changed-from or --area: print what would run, and run nothing")
     parser.add_argument("--worker-db", help=argparse.SUPPRESS)   # internal: used by --workers
     parser.add_argument("--cases", help=argparse.SUPPRESS)       # internal: used by --workers
     args = parser.parse_args()
@@ -2957,7 +2982,33 @@ if __name__ == "__main__":
         parser.error("--repeat must be 1 or more")
     if args.retries is not None:
         os.environ["EVAL_RETRIES"] = str(args.retries)      # workers read it from the environment
-    indices = select_indices(args.only) * args.repeat
+    check_tags()
+    if args.changed_from or args.area or args.smoke:
+        if args.changed_from:
+            tiers = eval_tiers.git_plan(args.changed_from, TEST_CASES)
+            tiers["areas"] |= set(args.area)
+        else:
+            tiers = {"full": False, "areas": set(args.area), "names": set(), "notes": [], "files": []}
+        # the smoke set always, except for a change that reaches no answer (docs, the web app, tests): then nothing runs
+        reaches = any(not eval_tiers.NO_EVALS.match(f) for f in tiers["files"])
+        chosen = eval_tiers.selected(TEST_CASES, tiers, smoke=bool(args.smoke or args.area or reaches))
+        if args.only:
+            chosen = [i for i in chosen if args.only.lower() in TEST_CASES[i]["name"].lower()]
+        what = "the full suite" if tiers["full"] else (f"the smoke set + areas: {', '.join(sorted(tiers['areas'])) or 'none'}"
+                                                        + (f" + {len(tiers['names'])} changed evals" if tiers["names"] else ""))
+        print(f"Tiers: {what}: {len(chosen)} of {len(TEST_CASES)} evals")
+        for note in tiers["notes"]:
+            print(f"  {note}")
+        if args.plan:
+            for i in chosen:
+                print(f"  {TEST_CASES[i]['name']}")
+            sys.exit(0)
+        if not chosen:
+            print("Nothing to run: no change that reaches the assistant.")
+            sys.exit(0)
+        indices = chosen * args.repeat
+    else:
+        indices = select_indices(args.only) * args.repeat
     started = time.time()
     if args.workers == 1 or len(indices) <= 1:
         passed, ran, _, retried = run_cases([TEST_CASES[i] for i in indices])

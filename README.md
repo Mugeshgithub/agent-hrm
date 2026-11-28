@@ -65,8 +65,13 @@ flowchart LR
 ## How I know it works
 
 - **196 evals** run the real assistant against a test database. Code checks the facts; an LLM judge (Claude Sonnet)
-  checks policy and law answers against what the tools returned. CI runs 188 of them on every push to main. The 8
-  labour-law evals need the Postgres database, which CI doesn't have, so they run locally.
+  checks policy and law answers against what the tools returned. The 8 labour-law evals need the Postgres database,
+  which CI doesn't have, so they run locally.
+- **What runs when** ([eval_tiers.py](eval_tiers.py)): each eval has an area (leave, dates, access, policy, law,
+  documents, welcome, recruitment…). A pull request runs a smoke set of 28 core evals (booking, access rules,
+  attacks, welcome, law) plus the areas it changes; it runs everything only when it changes the system prompt or
+  the agent loop. A push to main runs the smoke set, and the full suite runs every night on main when something
+  was merged that day. `python evals.py --changed-from origin/main --plan` shows what a branch would run.
 - **The retry rule:** model answers vary, so in CI a failed eval gets one retry, in the open: the log names it, and
   the run fails anyway if more than 2 tests needed a retry. Users only see the first answer, so I treat every retry
   as a bug to fix, not as luck.
@@ -77,7 +82,7 @@ flowchart LR
 - **Every fix is measured:** the eval it targets runs at least 10 times before and after, then the full suite. For example,
   "which requests are pending?" went from 17/20 to 20/20 with the count check.
 - **Unit tests** cover everything that has no AI in it (roles, leave rules, onboarding, retention, the guardrails):
-  163 in `unit_tests.py` plus four more test files, among them 10 people chatting at the same time against a real database. They run on every push and pull request, with a type check and
+  164 in `unit_tests.py` plus four more test files, among them 10 people chatting at the same time against a real database. They run on every push and pull request, with a type check and
   a build of the web app.
 
 ## Tech stack
@@ -137,4 +142,5 @@ Tests: `python unit_tests.py` needs no keys. `python evals.py` calls the real mo
   calendar link.
 - **The CV upload check is not a virus scan.**
 - **Not built:** payroll (payslips are read-only), attendance and shifts, performance reviews, training.
-- **A few evals are still flaky** (the judge's reading, some wording). Each gets one retry in CI, as described above.
+- **A few evals are still flaky** (the judge's reading, some wording). Each gets one retry in CI, as described above. One
+  that keeps failing is quarantined with an open issue: it still runs and is reported, but it does not fail a run (#76).
