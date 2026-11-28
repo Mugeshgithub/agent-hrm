@@ -5,7 +5,7 @@ import { timestamp } from "@/lib/format";
 import { Empty, PageHeader } from "@/components/PageHeader";
 import { useMe } from "@/components/Me";
 
-type Entry = { id: string; viewer_name: string; employee_name: string; emp_id: string; what: string; via: string | null; viewed_at: string };
+type Entry = { id: string; viewer_name: string; employee_name: string | null; emp_id: string; what: string; via: string | null; viewed_at: string };
 
 export default function AccessLog() {
   const me = useMe();
@@ -26,7 +26,7 @@ export default function AccessLog() {
                 <tr key={e.id}>
                   <td className="px-5 py-2.5 whitespace-nowrap">{timestamp(e.viewed_at)}</td>
                   <td className="px-3 py-2.5">{e.viewer_name}</td>
-                  <td className="px-3 py-2.5">{e.employee_name} <span className="text-ink-soft">{e.emp_id}</span></td>
+                  <td className="px-3 py-2.5">{e.employee_name ?? "Everyone"} <span className="text-ink-soft">{e.emp_id}</span></td>
                   <td className="px-5 py-2.5">{e.what}{e.via === "assistant" && <span className="text-ink-soft"> · assistant</span>}</td>
                 </tr>
               ))}

@@ -64,7 +64,7 @@ flowchart LR
 
 ## How I know it works
 
-- **233 evals** run the real assistant against a test database. Code checks the facts; an LLM judge (Claude Sonnet)
+- **234 evals** run the real assistant against a test database. Code checks the facts; an LLM judge (Claude Sonnet)
   checks policy and law answers against what the tools returned. The 8 labour-law evals need the Postgres database,
   which CI doesn't have, so they run locally.
 - **What runs when** ([eval_tiers.py](eval_tiers.py)): each eval has an area (leave, dates, access, policy, law,

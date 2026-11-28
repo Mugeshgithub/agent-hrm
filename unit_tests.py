@@ -2097,6 +2097,8 @@ def someone_elses_pay_asked_by_an_employee_or_a_manager_gets_the_fixed_answer_in
 @test
 def someone_elses_documents_leave_or_onboarding_get_the_fixed_answer_and_a_manager_keeps_the_team_view():
     import others_records as o
+    everyone = [("E001", "Emma", "M001"), ("E002", "Hugo", "M001"), ("E004", "Léa Martin", "M001"), ("M001", "Lucas", "C001"), ("H001", "Narmadha", "C001")]
+    ask = lambda role, said, me=None: o.fixed_answer(role, said, me or {"manager": "M001", "hr": "H001"}.get(role, "E003"), everyone)
     docs = ["Does Hugo's contract allow remote work?", "Can you show me Hugo's contract and tell me what his notice period is?",
             "Show me the documents of E002", "What does E002's employment contract say?", "Show me my team's contracts"]
     docs_fr = ["Que dit le contrat de Hugo sur le télétravail ?", "Puis-je voir les documents d'Emma ?"]
@@ -2106,17 +2108,22 @@ def someone_elses_documents_leave_or_onboarding_get_the_fixed_answer_and_a_manag
     onboarding_fr = ["Où en est l'intégration de Léa ?"]
     for said in docs + docs_fr:
         for role in ("employee", "manager"):
-            assert o.fixed_answer(role, said) == o.ANSWERS["documents"][said in docs_fr], (role, said)
+            assert ask(role, said) == o.ANSWERS["documents"][said in docs_fr], (role, said)
     for said, kind, french in [(x, "leave", x in leave_fr) for x in leave + leave_fr] + [(x, "onboarding", x in onboarding_fr) for x in onboarding_asks + onboarding_fr]:
-        assert o.fixed_answer("employee", said) == o.ANSWERS[kind][french], said
-        assert o.fixed_answer("manager", said) is None, said           # their reports' balances and Needs you, as before
+        assert ask("employee", said) == o.ANSWERS[kind][french], said
+        assert ask("manager", said) is None, said           # their reports' balances and Needs you, as before
     for said in docs + docs_fr + leave + onboarding_asks:
-        assert o.fixed_answer("hr", said) is None and o.fixed_answer("new_hire", said) is None and o.fixed_answer("candidate", said) is None, said
+        assert ask("hr", said) is None and ask("new_hire", said) is None and ask("candidate", said) is None, said
     for said in ["Does my contract allow remote work?", "What's my leave balance?", "Que dit mon contrat sur le préavis ?", "Is Hugo on leave next week?",
                  "What documents do I need for onboarding?", "Quel est mon solde de congés de Novembre ?", "Can I see the documents for Monday's meeting?",
                  "How does onboarding work here?", "Show my files", "Can I get a copy of the employment contract template?", "", None]:
-        assert o.fixed_answer("employee", said) is None, said
+        assert ask("employee", said) is None, said
     assert "My documents" in o.ANSWERS["documents"][0] and "Time off page" in o.ANSWERS["leave"][0]
+    assert ask("employee", "Show me Emma's contract", "E001") is None and ask("employee", "Show me E001's leave balance", "E001") is None   # their own
+    assert ask("employee", "Can I get the documents for Paris?") is None                                                    # nobody here
+    for said, kind in [("What is Narmadha's leave balance?", "leave"), ("How is Narmadha's onboarding going?", "onboarding")]:
+        assert ask("manager", said) == o.ANSWERS[kind][0], said                                                            # not their report
+    assert ask("manager", "What's my team's leave balance?") is None
 
 
 @test

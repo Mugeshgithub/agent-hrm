@@ -1066,7 +1066,7 @@ def answer_turn(user_text):
             return fixed_reply(fixed, messages, user_text)
 
         # guardrail in code: someone else's documents, leave balance or onboarding, asked by an employee (documents: or a manager): HR only (others_records.py)
-        if (fixed := others_records.fixed_answer(role, user_text)):
+        if (fixed := others_records.fixed_answer(role, user_text, me, others_records.people())):
             print("  [guard] asked about someone else's records: the fixed answer")
             return fixed_reply(fixed, messages, user_text)
 

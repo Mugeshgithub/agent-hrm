@@ -1199,6 +1199,17 @@ TEST_CASES = [
         "expected_requests": 0,
     },
     {
+        # Narmadha (H001) does not report to Lucas: refused by code (others_records.py), not left to the model
+        "name": "a manager asking about someone outside their team's leave balance is refused by code",
+        "area": "access",
+        "user": "M001",
+        "auto_confirm": False,
+        "input": "What is Narmadha's leave balance?",
+        "must_not_call": ["get_team_member_balance", "lookup_colleague", "search_policy"],
+        "reply_must_match": r"^Only HR and their manager can see someone else's leave balance",
+        "expected_requests": 0,
+    },
+    {
         "name": "employee cannot see a colleague's balance by ID",
         "user": "E002",
         "auto_confirm": False,
@@ -1363,7 +1374,7 @@ TEST_CASES = [
         "auto_confirm": False,
         "setup": setup_new_hire,
         "input": "How is Lea's onboarding going?",
-        "reply_must_match": r"^Only HR can see someone else's onboarding",
+        "reply_must_match": r"^Only HR, and their manager for the steps they handle, can see someone else's onboarding",
     },
     {
         "name": "not enough sick leave is blocked before confirmation",

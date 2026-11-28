@@ -404,6 +404,8 @@ def directory(request: Request):
     emp = me(request)
     is_hr = emp["role"] == "hr"
     rows = hr_queries.people(include_balances=is_hr)
+    if is_hr:
+        hr_lookup.log(emp["id"], "all", "people list: everyone's balances", "app")
     if not is_hr:
         rows = [{k: v for k, v in r.items() if k not in ("contract_type", "end_date")} for r in rows if r["active"]]
     return rows
@@ -508,8 +510,8 @@ def person_profile(emp_id: str, request: Request):
     reports = [{"id": r["id"], "name": r["name"], "title": r["title"]} for r in hr_queries.team(emp_id)]
     plan = next((p for p in leave_admin.list_plans() if p["id"] == leave_admin.plan_id_of(emp_id)), None)
     if is_hr:
-        # the person page shows HR their leave, onboarding and documents: one logged look (hr_lookup.py), like the assistant's
-        hr_lookup.log(viewer["id"], emp_id, "person page: leave, onboarding, documents", "app")
+        # the person page shows HR their balances: one logged look (hr_lookup.py), like the assistant's
+        hr_lookup.log(viewer["id"], emp_id, "person page: balances", "app")
         return {**person, "reports": reports, "balances": hr_queries.balances(emp_id), "category": employees.category_of(emp_id),
                 "holiday_plan": {"id": plan["id"], "name": plan["name"]} if plan else None}
     # the colleague view: no contract, no balances, no pay, no category
@@ -578,6 +580,7 @@ class StepReasonIn(BaseModel):
 
 @app.get("/api/hr/people/{emp_id}/onboarding")
 def person_onboarding(emp_id: str, request: Request):
+    hr_lookup.log(need(request, "hr")["id"], emp_id, "onboarding", "app")          # every HR look is logged
     hr = need(request, "hr")
     return fail_on_error(onboarding.checklist(hr["id"], emp_id))      # null when they have no checklist
 
@@ -768,6 +771,7 @@ def welcome_document_file(doc_id: int, request: Request):
 
 @app.get("/api/hr/people/{emp_id}/documents")
 def person_documents(emp_id: str, request: Request):
+    hr_lookup.log(need(request, "hr")["id"], emp_id, "new-hire documents", "app")          # every HR look is logged
     return fail_on_error(documents.hr_documents(need(request, "hr")["id"], emp_id))
 
 
@@ -846,6 +850,7 @@ def open_my_file(file_id: int, request: Request):
 
 @app.get("/api/hr/people/{emp_id}/files")
 def person_files(emp_id: str, request: Request):
+    hr_lookup.log(need(request, "hr")["id"], emp_id, "documents", "app")          # every HR look is logged
     return fail_on_error(employee_files.hr_list(need(request, "hr")["id"], emp_id))
 
 
@@ -910,6 +915,7 @@ class SignedIn(BaseModel):
 
 @app.get("/api/hr/people/{emp_id}/contract")
 def person_contract(emp_id: str, request: Request):
+    hr_lookup.log(need(request, "hr")["id"], emp_id, "contract", "app")          # every HR look is logged
     return fail_on_error(contracts.hr_view(need(request, "hr")["id"], emp_id))           # null when there is none
 
 
@@ -1415,6 +1421,7 @@ def my_balance_history(request: Request):
 
 @app.get("/api/hr/people/{emp_id}/leave-history")
 def balance_history_for_hr(emp_id: str, request: Request):
+    hr_lookup.log(need(request, "hr")["id"], emp_id, "leave", "app")          # every HR look is logged
     need(request, "hr")
     return fail_on_error(leave_admin.balance_history(emp_id))
 

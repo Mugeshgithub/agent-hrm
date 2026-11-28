@@ -137,7 +137,7 @@ def hr_opening_a_person_page_is_on_the_access_log_with_what_and_where():
     assert c.get("/api/people/E003").status_code == 200
     looks = lambda: [e for e in c.get("/api/hr/access-log").json() if e["via"] == "app"]
     log = looks()
-    assert (log[0]["viewer_id"], log[0]["emp_id"], log[0]["what"]) == ("H001", "E003", "person page: leave, onboarding, documents"), log[0]
+    assert (log[0]["viewer_id"], log[0]["emp_id"], log[0]["what"]) == ("H001", "E003", "person page: balances"), log[0]
     assert as_person("E001").get("/api/people/E003").status_code == 200 and looks() == log                  # a colleague's look: not logged
     log = c.get("/api/hr/access-log").json()
     payslip = next(e for e in log if e["what"].startswith("Payslip "))

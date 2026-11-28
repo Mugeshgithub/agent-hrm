@@ -2830,11 +2830,11 @@ def an_hr_look_at_a_person_page_is_logged_once_and_your_own_is_not_logged():
     import hr_lookup
     reset_files(); clear_hr_views()
     for _ in range(3):                                                                     # the page fetches again on focus
-        hr_lookup.log("H001", "E002", "person page: leave, onboarding, documents", "app")
+        hr_lookup.log("H001", "E002", "person page: balances", "app")
     hr_lookup.log("H001", "H001", "leave", "assistant")
     hr_lookup.log("H001", "E002", "leave", "assistant")
     hr_lookup.log("H001", "E002", "leave", "assistant")                                     # every chat look counts
-    assert hr_views() == [("H001", "E002", "person page: leave, onboarding, documents", "app"), ("H001", "E002", "leave", "assistant"),
+    assert hr_views() == [("H001", "E002", "person page: balances", "app"), ("H001", "E002", "leave", "assistant"),
                           ("H001", "E002", "leave", "assistant")], hr_views()
 
 

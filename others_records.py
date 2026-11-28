@@ -1,9 +1,9 @@
 # others_records.py: an employee or a manager asking for someone else's contract or documents, an employee asking for someone else's leave
 # balance or onboarding, gets a fixed answer from code, in their language. The model is not called.
 # HR reads these in chat since 28 Nov (hr_lookup.py, issue #76), so who may see them is said by code, not left to the model. A manager keeps
-# their team view as before: their reports' balances (get_team_member_balance, which refuses anyone else in code) and the onboarding steps in
-# Needs you, so only the documents answer applies to a manager. Payslips and pay: payslip_access.py. The team's leave: team_leave.py.
+# their team view as before (their reports' balances, the onboarding steps in Needs you) and is refused for anyone outside their team. Payslips and pay: payslip_access.py. The team's leave: team_leave.py.
 import re
+import unicodedata
 
 from payslip_access import _ID, _MOIS, _NOT_NAME
 from search_first import _AUTRES, _FR_NAME, _NAME, _OTHERS
@@ -43,13 +43,12 @@ ANSWERS = {
     "leave": ("Only HR and their manager can see someone else's leave balance. You can see your own: ask me here, or open the Time off page.",
               "Seuls les RH et son manager peuvent voir le solde de congés de quelqu'un d'autre. Vous pouvez voir le vôtre : demandez-moi ici, "
               "ou ouvrez la page Time off."),
-    "onboarding": ("Only HR can see someone else's onboarding. If you are welcoming a new colleague, their manager or HR can tell you how it "
+    "onboarding": ("Only HR, and their manager for the steps they handle, can see someone else's onboarding. If you are welcoming a new colleague, their manager or HR can tell you how it "
                    "is going.",
-                   "Seuls les RH peuvent voir l'intégration de quelqu'un d'autre. Si vous accueillez un nouveau collègue, son manager ou les "
-                   "RH peuvent vous dire où elle en est."),
+                   "Seuls les RH, et son manager pour ses propres étapes, peuvent voir l'intégration de quelqu'un d'autre. Si vous accueillez un nouveau collègue, son manager ou les "
+                   "RH peuvent vous dire où cela en est."),
 }
-# what each role is refused: a manager keeps their team's balances and the onboarding steps in Needs you
-REFUSED = {"employee": ("documents", "leave", "onboarding"), "manager": ("documents",)}
+_TEAM = re.compile(rf"{_OTHERS}|{_AUTRES}")
 _PATTERNS = {"documents": DOCS, "leave": LEAVE, "onboarding": ONBOARDING}
 
 
@@ -59,14 +58,42 @@ def asks_about(text):
     return next((kind for kind, pattern in _PATTERNS.items() if pattern.search(text)), None)
 
 
+def people():
+    """Everyone in the employees table, people who left included: (id, name, manager_id)."""
+    import db
+    conn = db.get_conn()
+    rows = [(r["id"], r["name"], r["manager_id"]) for r in conn.execute("SELECT id, name, manager_id FROM employees")]
+    conn.close()
+    return rows
+
+
+def _plain(text):
+    return "".join(c for c in unicodedata.normalize("NFD", str(text)) if not unicodedata.combining(c))
+
+
+def _named(text, everyone):
+    """The people whose number, full name or first name is in the text."""
+    words = set(re.findall(r"\w+", _plain(text)))
+    return [p for p in everyone if p[0] in words or _plain(p[1]).split()[0] in words]
+
+
 def _french(text):
     return len(_FRENCH.findall(text)) > len(_ENGLISH.findall(text))
 
 
-def fixed_answer(role, text):
-    """The fixed answer for an employee or a manager asking about someone else's records, or None. HR reads them (hr_lookup.py)."""
+def fixed_answer(role, text, me, everyone):
+    """The fixed answer for an employee or a manager asking about someone else's records, or None. HR reads them (hr_lookup.py).
+    A word that is nobody here ("the documents for Paris") and your own name are not someone else. A manager keeps their own reports'
+    leave and onboarding; nobody but HR and the person sees documents."""
     kind = asks_about(text)
-    if kind is None or kind not in REFUSED.get(role, ()):
+    if kind is None or role not in ("employee", "manager"):
+        return None
+    others = [p for p in _named(text, everyone) if p[0] != me]
+    if role == "manager" and kind != "documents":
+        refused = any(p[2] != me for p in others)
+    else:
+        refused = bool(others) or bool(_TEAM.search(str(text)))
+    if not refused:
         return None
     english, french = ANSWERS[kind]
     return french if _french(str(text)) else english
