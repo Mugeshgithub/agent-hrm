@@ -28,6 +28,7 @@ import careers
 import existing_first
 import named_days
 import leave_type_ask
+import eval_tiers
 import guard_events
 import employee_files
 import eval_patterns
@@ -2181,6 +2182,70 @@ def with_no_leave_type_named_and_a_saturday_in_the_dates_the_code_asks_which_kin
     assert named(["no thanks"], ask) == set() and named(["yes"], "You have 7 casual days.") == set()
     assert named(["yes"], q("casual", mon, sat, [], set())) == set()                           # "which one?" is not answered by yes
     assert leave_type_ask.french("Réserver le samedi 12 décembre") and not leave_type_ask.french("Book it on 12 December")
+
+
+@test
+def a_change_runs_the_smoke_set_and_its_areas_and_the_full_suite_only_for_the_prompt_or_the_loop():
+    t = eval_tiers
+    assert t.area_of({"name": "booking: x"}) == "leave" and t.area_of({"name": "counts working days correctly"}) == "leave"
+    assert t.area_of({"name": "new: x", "area": "law"}) == "law" and t.area_of({"name": "nobody tagged this"}) is None
+    assert 20 <= len(t.SMOKE) <= 30 and len(set(t.SMOKE)) == len(t.SMOKE)
+    assert all(t.area_of({"name": n}) for n in list(t.SMOKE) + list(t.QUARANTINE)) and "/issues/76" in "".join(t.QUARANTINE.values())
+    diff = ("diff --git a/x b/x\n+++ b/agent.py\n@@ -10,0 +11,2 @@\n+a\n+b\n@@ -40 +41 @@\n-c\n+d\n@@ -50,3 +52,0 @@\n"
+            "+++ b/README.md\n@@ -1 +1 @@\n")
+    assert t.changed_lines(diff) == {"agent.py": [11, 12, 41, 52], "README.md": [1]}
+    agent_src = "\n".join([
+        "import team_leave",                                   # 1
+        'SYSTEM_PROMPT = """rules"""',                         # 2
+        "MAX_COST = 0.1",                                      # 3
+        "TOOLS = [",                                           # 4
+        '    {"name": "apply_leave"},',                        # 5
+        '    {"name": "search_labour_code"},',                 # 6
+        "]",                                                   # 7
+        "def run_tool(name):",                                 # 8
+        '    if name == "get_payslip":',                       # 9
+        "        return 1",                                    # 10
+        "def answer_turn(text):",                              # 11
+        "    if (f := team_leave.fixed_answer(text)):",        # 12
+        "        return f",                                    # 13
+        "    while True:",                                     # 14
+        "        pass",                                        # 15
+        "def candidate_answer(token):",                        # 16
+        "    return token",                                    # 17
+    ])
+    cases = [{"name": n} for n in t.SMOKE] + [{"name": "law: a"}, {"name": "my documents: b"}, {"name": "booking: c"},
+                                              {"name": "employee is not offered manager features, asked in French"}]
+    plan = lambda changed, src=agent_src: t.plan(changed, {"agent.py": src}, cases)
+    assert plan({"agent.py": [2]})["full"]                                          # the system prompt
+    assert plan({"agent.py": [14, 15]})["full"]                                     # the loop itself
+    assert plan({"agent.py": [12, 13]}) == {"full": False, "areas": {"access"}, "names": set(),
+                                            "notes": ["agent.py: a 2-line hook in answer_turn, counted as access"]}   # a small hook: its module
+    assert plan({"agent.py": [6]})["areas"] == {"law"} and plan({"agent.py": [10]})["areas"] == {"documents"}      # one tool: its area
+    assert plan({"agent.py": [1, 3]}) == {"full": False, "areas": set(), "names": set(), "notes": []}              # an import, a setting
+    assert plan({"agent.py": [17]})["areas"] == {"recruitment"}
+    assert plan({"judge.py": [1]})["full"] and plan({"requirements.txt": [3]})["full"]
+    assert plan({"welcome_reply.py": [5], "README.md": [1], "web/app/page.tsx": [2]})["areas"] == {"welcome"}
+    odd = plan({"brand_new.py": [1]})
+    assert odd["areas"] == set() and odd["notes"] == ["brand_new.py: not mapped to an area, smoke only"]
+    picked = [cases[i]["name"] for i in t.selected(cases, plan({"team_leave.py": [1]}))]
+    assert set(t.SMOKE) <= set(picked) and "employee is not offered manager features, asked in French" in picked and "booking: c" not in picked
+    assert t.selected(cases, {"full": False, "areas": set(), "names": set()}, smoke=False) == []                  # docs only: nothing runs
+    assert len(t.selected(cases, {"full": True})) == len(cases)
+    evals_src = "\n".join([
+        "def setup_x():",                                      # 1
+        "    pass",                                            # 2
+        "def run_cases():",                                    # 3
+        "    pass",                                            # 4
+        "TEST_CASES = [",                                      # 5
+        '    {"name": "booking: c", "setup": setup_x},',       # 6
+        '    {"name": "law: a"},',                             # 7
+        "]",                                                   # 8
+    ])
+    two = [{"name": "booking: c"}, {"name": "law: a"}]
+    assert t.eval_case_changes(evals_src, [7], two) == ({"law: a"}, set())          # a changed eval runs
+    assert t.eval_case_changes(evals_src, [2], two) == ({"booking: c"}, set())      # a changed helper runs the evals that use it
+    assert t.eval_case_changes(evals_src, [4], two) == (set(), {"smoke"})          # the runner: the smoke set
+    assert t.NO_EVALS.match("docs/decisions.md") and t.NO_EVALS.match("unit_tests.py") and not t.NO_EVALS.match("agent.py")
 
 
 @test

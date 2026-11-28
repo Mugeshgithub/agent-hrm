@@ -4,6 +4,13 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      full:
+        description: "Run every eval (about $1-2), not only what the branch changes"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 2 * * *"      # the full eval suite every night on main, 02:00 UTC
 
 jobs:
   unit-tests:
@@ -38,16 +45,37 @@ jobs:
         working-directory: web
 
   evals:
+    # what runs (eval_tiers.py): a pull request runs the smoke set plus the areas it changes, or everything when it changes the system prompt or
+    # the agent loop; a push to main runs the smoke set; every night, main runs everything. Run by hand, it does what the branch changes, or
+    # everything with "full".
     needs: unit-tests
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0             # the history, so the branch can be compared with main
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - run: pip install -r requirements.txt
-      - run: python evals.py
+      - name: python evals.py (what this event needs)
+        run: |
+          if [ "$EVENT" = "schedule" ] && [ -z "$(git log --since='25 hours ago' --format=%h HEAD)" ]; then
+            echo "Nothing merged to main since the last nightly run: no evals (nothing to pay for)."
+          elif [ "$EVENT" = "schedule" ] || [ "$FULL" = "true" ]; then
+            python evals.py
+          elif [ "$EVENT" = "pull_request" ]; then
+            python evals.py --changed-from "origin/$BASE"
+          elif [ "$REF" = "refs/heads/main" ] && [ "$EVENT" = "push" ]; then
+            python evals.py --smoke
+          else
+            python evals.py --changed-from origin/main
+          fi
         env:
+          EVENT: ${{ github.event_name }}
+          FULL: ${{ inputs.full }}
+          BASE: ${{ github.base_ref }}
+          REF: ${{ github.ref }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
