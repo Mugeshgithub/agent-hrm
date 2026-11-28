@@ -3,6 +3,7 @@
 #   python migrate.py status    -> which have run, and which are waiting
 # The server runs it when it starts, so a deployment upgrades the database by itself. Rules:
 #   - each file runs in ONE transaction, with its row in schema_migrations: it is applied whole or not at all
+#   - {law} in a file is the schema of the labour code's tables
 #   - one copy of the app at a time (an advisory lock): two copies starting together do not both run it
 #   - a file that has run is never edited: its checksum is kept, and a changed or missing one stops the app
 import hashlib
@@ -58,7 +59,7 @@ def run(folder=None):
     every, applied = files(folder), []
     with db.raw_connection() as conn:                                 # its own plain connection: no pool, no SQL translation
         conn.execute("SET lock_timeout = 0")                           # the other copy may be upgrading a big table: wait for it
-        conn.execute("SELECT pg_advisory_lock(hashtext(%s))", ("agent-hrm migrations " + db.schema(),))      # held until the connection closes
+        conn.execute("SELECT pg_advisory_lock(hashtext(%s))", ("agent-hrm migrations",))      # held until the connection closes
         conn.commit()
         conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{db.schema()}"')   # after the lock: two copies creating it at once would fail
         conn.commit()
@@ -69,7 +70,7 @@ def run(folder=None):
             if n in done:
                 continue
             try:
-                conn.execute(sql)
+                conn.execute(sql.replace("{law}", db.law_schema()))
                 conn.execute("INSERT INTO schema_migrations (number, name, checksum) VALUES (%s, %s, %s)", (n, name, _sum(sql)))
                 conn.commit()
             except Exception as e:

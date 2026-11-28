@@ -363,3 +363,10 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Why:** AWS runs several copies. Found on the way: SQLite's checks were read-then-write (a double cancel gave the days back twice), and every start deleted the payslips and wrote sample ones; now never with HRM_ENV=production.
 - **Cost:** Docker to run or test the app. Dates stay text (#83). The cap holds back $0.05 per message until it is answered. Each lock's test was seen failing with the lock removed.
 - **Change it when:** #83 moves the dates, or the pool (20 per copy) is too small.
+
+### 51. The labour code's tables are a migration too (2026-11-29)
+- **Chose:** [migrations/0002_labour_code.sql](../migrations/0002_labour_code.sql) makes `chunks`, `law_sync_runs` and `law_sync_cache` in `public`, only where missing; sync.py no longer makes tables. A labour code with no article yet is "not available", never searched.
+- **Not chosen:** the articles in the migration (the sync loads them); moving the tables into the schema `app` (the live ones are in `public`).
+- **Why:** a fresh AWS database needs every table, and an empty search would let the assistant say the law has no rule.
+- **Cost:** the columns are written twice (here and in `store.schema`, for `chunks_next`): a test compares them. `vector` needs a user allowed to create extensions, once.
+- **Change it when:** the labour code gets a new column: a new migration and `store.schema` together.

@@ -885,7 +885,7 @@ def run_tool(name, tool_input):
             return {"error": "The labour-law database isn't available right now."}
         try:
             # imported here, not at the top, so CI (which has no labour-code database) still runs
-            from labour_code.search import EmbeddingFailed, as_of as search_as_of, connect, keyword_search_for_agent, search_for_agent
+            from labour_code.search import EmbeddingFailed, as_of as search_as_of, connect, keyword_search_for_agent, loaded, search_for_agent
             conn = connect()
         except Exception:
             # e.g. Docker is not running: the user gets a clear message, the agent keeps working
@@ -897,6 +897,8 @@ def run_tool(name, tool_input):
             # a failed rewrite or rerank does not land here: the search falls back to the user's words or the search order;
             # a failed embedding neither: the French keyword search alone, and the agent is told the search is limited
             with conn:
+                if not loaded(conn):
+                    return {"error": "The labour-law database isn't available right now."}
                 try:
                     results, keyword_only = search_for_agent(conn, last_turn.get("question"), tool_input["question"], k=20), False
                 except EmbeddingFailed as e:

@@ -139,7 +139,7 @@ FILE_AREAS = {
     "interviews.py": {"recruitment"}, "careers.py": {"recruitment"}, "jobs.py": {"recruitment", "inbox"}, "recruitment_jobs.py": {"recruitment"},
     "untrusted.py": {"recruitment"}, "job_locks.py": {"recruitment"},
 }
-FOLDER_AREAS = {"labour_code/": {"law"}, "migrations/": {"leave", "access", "documents", "welcome", "recruitment"}}
+FOLDER_AREAS = {"labour_code/": {"law"}, "migrations/": {"leave", "access", "documents", "welcome", "recruitment", "law"}}
 
 # agent.py: the parts that every answer goes through. A change there runs the full suite.
 CORE = {"SYSTEM_PROMPT", "ROLE_RULES", "MODEL", "MAX_CALLS_PER_MESSAGE", "system_prompt_for", "with_cache_marker", "answer_turn",

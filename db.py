@@ -59,6 +59,14 @@ def schema():
     return SCHEMA
 
 
+def law_schema():
+    """Where the labour code's tables are: public, the schema its own connections use (labour_code/). The tests use their own."""
+    found = os.getenv("HRM_LAW_SCHEMA", "public")
+    if not re.fullmatch(r"[a-z_][a-z0-9_]*", found):
+        raise ValueError(f"Not a schema name: {found!r}")
+    return found
+
+
 def _options():
     return f"-c search_path={schema()} -c lock_timeout={LOCK_TIMEOUT}"
 

@@ -246,10 +246,9 @@ def labour_db_available():
     if not os.environ.get("LABOUR_DB_URL"):
         return False
     try:
-        from labour_code.search import connect
+        from labour_code.search import connect, loaded
         with connect() as conn:
-            conn.execute("SELECT 1 FROM chunks LIMIT 1")
-        return True
+            return loaded(conn)              # the tables are in every database; the articles only where the sync has run
     except Exception:
         return False
 
