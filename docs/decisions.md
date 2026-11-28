@@ -274,3 +274,10 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Why:** the database stamps rows in UTC and the tests compare them with the local `date.today()`: in Paris, 6 recruitment tests failed between midnight and 1 a.m. Now 128/128 at 00:59 CET, and under UTC+14 and UTC−11.
 - **Cost:** the tests no longer show the app's own mix of UTC stamps and local dates, which matters only if the server runs outside UTC.
 - **Change it when:** the server runs in a timezone other than UTC.
+
+### 44. No leave type named and it changes the count: the code asks which one before any card (PR #75, 2026-11-28)
+- **Chose:** [leave_type_ask.py](../leave_type_ask.py). Before a card, if the person's last two messages name no kind of leave (or a plain "yes" to this question) and paid and casual leave count the dates differently (a Saturday), the reply is a fixed question in their language and no card is shown.
+- **Not chosen:** a prompt rule (the main prompt stays as it is); always asking which kind (a weekday counts the same either way, so it is booked as before).
+- **Why:** "Book it on 12 December" (a Saturday) after a chat about casual leave got a card for 1 paid day 6 times in 10 on main; she never said paid. Now 20/20 over two runs of 10.
+- **Cost:** one more message when someone books a Saturday without saying which kind. Only paid vs casual: sick leave is never asked about.
+- **Change it when:** another leave type counts days differently, or people find the question annoying when it is obvious from the chat.

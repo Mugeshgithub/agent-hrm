@@ -27,6 +27,7 @@ import documents
 import careers
 import existing_first
 import named_days
+import leave_type_ask
 import guard_events
 import employee_files
 import eval_patterns
@@ -2155,6 +2156,31 @@ def dates_that_use_no_days_say_why_and_a_day_that_counts_says_nothing():
     refused = apply_leave("E001", "casual", next_saturday.isoformat(), next_saturday.isoformat())
     assert "Saturday" in refused["error"] and "cannot be booked" in refused["error"] and "Nothing was submitted" in refused["error"], refused
     assert tools.get_my_requests("E001")["my_requests"] == []
+
+
+@test
+def with_no_leave_type_named_and_a_saturday_in_the_dates_the_code_asks_which_kind_before_any_card():
+    sat, mon, fri = date(2026, 12, 12), date(2026, 12, 7), date(2026, 12, 11)
+    q = leave_type_ask.question
+    ask = q("paid", sat, sat, [], set())
+    assert ask.startswith("Paid leave counts Saturdays, casual leave doesn't") and "Saturday 12 December" in ask and "1 paid day?" in ask, ask
+    assert q("casual", sat, sat, [], set()) == ask                                            # whichever the model picked, the person chooses
+    assert "6 paid days or 5 casual days" in q("casual", mon, sat, [], set())                  # Monday to Saturday: both count, differently
+    assert q("casual", mon, fri, [], set()) is None and q("paid", mon, fri, [], set()) is None # a weekday range counts the same: no question
+    assert q("paid", sat, sat, [], {"paid"}) is None and q("casual", mon, sat, [], {"casual"}) is None   # the person named it
+    assert q("paid", sat, sat, [], {"casual"}) == ask                                           # named casual, the model picked paid: asked
+    assert q("sick", sat, sat, [], set()) is None                                               # sick leave is not a choice between these two
+    assert q("paid", sat, sat, [], set(), True).startswith("Les congés payés comptent le samedi") and "samedi 12 décembre" in q("paid", sat, sat, [], set(), True)
+    named = leave_type_ask.types_named
+    assert named(["Book it on 12 December", "check for 12 December"]) == set()
+    assert named(["Book it on 12 December", "I want casual leave"]) == {"casual"}
+    assert named(["Paid leave please", "I want casual leave"]) == {"paid"}                     # the newest message wins
+    assert named(["Je veux poser des congés payés samedi"]) == {"paid"} and named(["un congé maladie"]) == {"sick"}
+    assert named(["yes please"], ask) == {"paid"} and named(["oui"], q("paid", sat, sat, [], set(), True)) == {"paid"}
+    assert named(["Yes"], "[Saved reply from earlier. Its numbers may be wrong or out of date. Do not reuse them; call the tools again.]\n" + ask) == {"paid"}
+    assert named(["no thanks"], ask) == set() and named(["yes"], "You have 7 casual days.") == set()
+    assert named(["yes"], q("casual", mon, sat, [], set())) == set()                           # "which one?" is not answered by yes
+    assert leave_type_ask.french("Réserver le samedi 12 décembre") and not leave_type_ask.french("Book it on 12 December")
 
 
 @test
