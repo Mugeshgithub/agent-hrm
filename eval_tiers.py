@@ -124,7 +124,7 @@ FILE_AREAS = {
     "leave_type_ask.py": {"leave"},
     "date_check.py": {"dates", "leave"}, "named_days.py": {"dates", "leave"}, "app_clock.py": {"dates", "leave"},
     "number_guard.py": {"numbers"},
-    "roles.py": {"access"}, "tool_guard.py": {"access"}, "team_leave.py": {"access"}, "accounts.py": {"access"}, "employees.py": {"access"},
+    "roles.py": {"access"}, "tool_guard.py": {"access"}, "team_leave.py": {"access"}, "payslip_access.py": {"access", "documents"}, "accounts.py": {"access"}, "employees.py": {"access"},
     "policy.py": {"policy"}, "policy_store.py": {"policy"}, "search_first.py": {"policy"}, "policy_gaps.py": {"policy"},
     "policy_grounding.py": {"policy", "documents"}, "collective_agreement.py": {"policy"}, "hr_policy.md": {"policy"},
     "sensitive.py": {"sensitive"},

@@ -341,3 +341,12 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Why:** "Que se passe-t-il si je suis en arrêt maladie plus de 3 jours ?" was 8/10 on main (28 Nov): "justifier auprès de la Sécurité sociale dans les 48 heures" went out unchecked because the labour code was searched too.
 - **Cost:** 8 labelled policy + law replies x10: 40/40 bad caught, 0/40 good flagged. The eval 10/10 (1 fair retry); law evals 7/7 locally (CI has no law database). A check on more turns: about $0.0005 each.
 - **Change it when:** the `[guard] grounding check` lines flag right law answers, or agreement answers need the same check.
+
+### 48. Access and upload fixes, the law sync on a schedule, and the policy section a question names (PR #80, 2026-11-28)
+- **Chose:** an unknown role gets no tool and a fixed answer ([roles.py](../roles.py); it got every employee tool). Someone else's pay asked by an employee or a manager: a fixed answer, only HR sees it ([payslip_access.py](../payslip_access.py)). A CV whose `/OpenAction` only picks the page to show is accepted ([careers.py](../careers.py)). The nightly sync runs from launchd on this Mac ([labour_code/schedule.py](../labour_code/schedule.py)). A policy section whose title the question names is always returned ([policy.py](../policy.py)).
+- **Not chosen:** a prompt rule on payslips (the main prompt stays); cron (it skips a night the Mac sleeps through); a lower search threshold (returns more unrelated sections).
+- **Why:** found on 19 Nov (demo recording) and 17 Nov (#53): "you can view team payslips through your manager dashboard" (false), a plain fpdf CV refused, and "paid leave in December restrictions" answered without the paid-leave section.
+- **Cost:** a pay question worded otherwise still goes to the model. A section is found by its title only when the question uses the title's words. The sync needs this Mac awake or woken, and Docker running.
+- **Change it when:** the app has a server (run sync.py from its scheduler and `schedule.py remove`), or HR wants managers to see their team's pay.
+- **Measured:** "restrictions" eval main 0/5, this PR 5/5; payslip evals 8/8; the fpdf CV accepted.
+

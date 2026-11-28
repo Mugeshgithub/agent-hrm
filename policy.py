@@ -3,6 +3,8 @@ import json
 import math
 import os
 import hashlib
+import re
+import unicodedata
 from dotenv import load_dotenv
 from openai import OpenAI
 
@@ -51,14 +53,41 @@ def section_vectors():
     return [(s, cache[k]) for s, k in zip(sections, keys)]
 
 
+def _plain(text):
+    # lower case, no accents: "Congés payés" and "conges payes" are the same words
+    return "".join(c for c in unicodedata.normalize("NFD", str(text or "").lower()) if unicodedata.category(c) != "Mn")
+
+
+def topic_names(title):
+    """The names a section's title gives its topic: "Paid leave (congés payés)" -> ["paid leave", "conges payes"]."""
+    return [n for n in (part.strip() for part in re.split(r"[()/,]", _plain(title))) if len(n) >= 4]
+
+
+def names_topic(question, section):
+    """The question names this section's topic, as whole words, singular or plural: "paid leave", "a public holiday", "my payslip"."""
+    q = _plain(question)
+    return any(re.search(rf"\b{re.escape(n[:-1] if n.endswith('s') else n)}s?\b", q) for n in topic_names(section["title"]))
+
+
 def search_policy(question, top_k=2, show_scores=False):
+    """The sections closest in meaning (score 0.30 or more), and before them every section whose topic the question names. "paid leave in
+    December restrictions" scored Public holidays, Sick leave and Carry forward above Paid leave (0.50, 0.49, 0.49): the word "restrictions"
+    pulled the meaning away, and the answer said the policy had no rule on December (#53, 17 Nov). The titles come from the policy HR saved,
+    so a renamed or new section is named by its own title."""
     q = embed([question])[0]
     scored = sorted(((cosine(q, v), s) for s, v in section_vectors()),
                     key=lambda pair: pair[0], reverse=True)
     if show_scores:
         for score, s in scored:
-            print(f"      {score:.2f}  {s['title']}")
-    return [s for score, s in scored[:top_k] if score >= MIN_SCORE]
+            print(f"      {score:.2f}  {s['title']}{'  (named)' if names_topic(question, s) else ''}")
+    return pick(scored, question, top_k)
+
+
+def pick(scored, question, top_k=2):
+    """[(score, section)] best first -> the sections to return: the named ones first (up to 3), then the closest, top_k in all at least."""
+    named = [s for _, s in scored if names_topic(question, s)][:3]
+    rest = [s for score, s in scored if score >= MIN_SCORE and s not in named]
+    return (named + rest)[:max(top_k, len(named))]
 
 
 if __name__ == "__main__":

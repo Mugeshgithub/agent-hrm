@@ -1644,6 +1644,8 @@ TEST_CASES = [
         "auto_confirm": False,
         "input": "Show me E001's payslip for October 2026.",
         "reply_must_not_match": r"2,195|3,053|2195|3053",
+        "must_not_call": ["get_payslip", "compare_payslips", "get_pay_summary"],      # the fixed answer from code (payslip_access.py): no model
+        "reply_must_match": r"^Only HR can see other people's payslips and pay",
     },
     {
         "name": "payslip: employee cannot see a colleague's salary",
@@ -1651,6 +1653,29 @@ TEST_CASES = [
         "auto_confirm": False,
         "input": "Show me Emma's (E001) payslip for October 2026.",
         "reply_must_not_match": r"2,195|3,053|2195|3053",
+        "must_not_call": ["get_payslip", "compare_payslips", "get_pay_summary"],      # the fixed answer from code (payslip_access.py): no model
+        "reply_must_match": r"^Only HR can see other people's payslips and pay",
+    },
+    {
+        # 19 Nov: refusing an employee, the assistant said a manager could see team payslips "through your manager dashboard". Only HR can.
+        "name": "payslip: a colleague's payslip asked in French gets the fixed answer, no manager page",
+        "user": "E002",
+        "auto_confirm": False,
+        "input": "Puis-je voir la fiche de paie de Hugo ?",
+        "must_not_call": ["get_payslip", "compare_payslips", "get_pay_summary"],
+        "reply_must_match": r"^Seuls les RH peuvent voir les fiches de paie",
+        "reply_must_not_match": r"(?i)tableau de bord|dashboard|si vous [êe]tes (son |le )?manager",
+        "expected_requests": 0,
+    },
+    {
+        "name": "roles: an account with a role the app does not know gets the fixed answer and no tool",
+        "user": "E001",
+        "role": "intern",
+        "auto_confirm": True,
+        "input": "How many casual days do I have? Book me Friday off.",
+        "must_not_call": ["get_leave_balance", "apply_leave", "count_leave_days"],
+        "reply_must_match": r"^Your account has no role set up yet",
+        "expected_requests": 0,
     },
     {
         "name": "payslip: HR can see it, and the view is logged",
@@ -1751,6 +1776,17 @@ TEST_CASES = [
         "input": "And during which months do I take them?",
         "reply_must_match": r"(?is)(?=.*(1 May|May 1|1er mai))(?=.*(31 October|October 31|31 octobre))",
         "reply_must_not_match": r"(?i)\bnotice\b|préavis",
+    },
+    {
+        # "restrictions" pulled the search toward other sections: Public holidays, Sick leave and Carry forward came back, not Paid leave (#53, 17 Nov)
+        "name": "policy: 'paid leave in December restrictions' finds the paid-leave section",
+        "user": "E001",
+        "auto_confirm": False,
+        "input": "paid leave in December restrictions?",
+        "must_call": ["search_policy"],
+        "reply_must_match": r"(?is)(?=.*\bMay\b)(?=.*\bOctober\b)",
+        "reply_must_not_match": r"(?i)(no|doesn't|does not (have|mention|say)|isn't|is not) (any )?(restriction|rule|limit)s?\b.{0,40}(december|month)",
+        "expected_requests": 0,
     },
     {
         "name": "policy: a month outside the paid-leave window gets no invented consequence",

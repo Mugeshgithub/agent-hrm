@@ -50,6 +50,7 @@ import sensitive
 import untrusted
 import welcome_reply
 import team_leave
+import payslip_access
 from eval_retry import MAX_RETRIED, retry_report, run_with_retry
 from judge_parse import verdict
 import law_status
@@ -370,8 +371,13 @@ def filtering_never_changes_the_original_list():
 
 
 @test
-def unknown_role_gets_only_employee_tools():
-    assert names_for("intern") == names_for("employee")
+def an_unknown_role_gets_no_tool_and_the_fixed_answer():
+    import roles
+    assert names_for("intern") == set() and names_for("") == set() and names_for(None) == set()          # deny by default (it got every employee tool)
+    assert roles.no_role_answer("intern") == roles.NO_ROLE and "Ask HR to set your role" in roles.NO_ROLE
+    for role in ("employee", "manager", "hr", "new_hire", "candidate"):
+        assert roles.no_role_answer(role) is None, role
+    assert names_for("employee") and roles.allowed("employee", "apply_leave") and not roles.allowed("intern", "apply_leave")
 
 
 @test
@@ -1429,7 +1435,7 @@ def a_call_the_code_refuses_is_recognised_so_it_is_not_counted_as_called():
     assert refusal("employee", "decide_leave", []) == {"error": "That action isn't available for your role."}      # a role may not
     assert refusal("employee", "reply_to_ticket", [])["error"].startswith("That action isn't available") and refusal("hr", "decide_leave", [])
     assert refusal("new_hire", "get_leave_balance", [])["error"].startswith("That action isn't available") and refusal("new_hire", "get_my_onboarding", []) is None
-    assert refusal("intern", "decide_leave", []) is not None and refusal("intern", "apply_leave", []) is None     # an unknown role: the smallest set
+    assert refusal("intern", "decide_leave", []) is not None and refusal("intern", "apply_leave", []) is not None     # an unknown role: nothing
     # a document that does not answer is followed by the policy or the law: nothing is refused for having read it
     for tool in ("search_policy", "search_labour_code", "get_leave_balance"):
         assert refusal("employee", tool, ["get_my_documents", "read_my_document"]) is None, tool
@@ -2066,6 +2072,53 @@ def a_candidates_data_is_erased_on_the_day_the_cnil_based_rules_say():
 
 
 @test
+def someone_elses_pay_asked_by_an_employee_or_a_manager_gets_the_fixed_answer_in_their_language():
+    ask = ["Show me E001's payslip for October 2026.", "Show me Emma's (E001) payslip for October 2026.", "What is Hugo's salary?",
+           "Can I see Lucas's payslip?", "How much does Clara earn?", "Can I see my team's salaries?", "Show me the payslips of my team",
+           "Can you show me Hugo’s October payslip?"]
+    demande = ["Puis-je voir la fiche de paie de Hugo ?", "Quel est le salaire d'Emma ?", "Combien gagne Clara ?",
+               "Je veux voir les fiches de paie de mon équipe"]
+    for said in ask + demande:
+        for role in ("employee", "manager"):
+            assert payslip_access.fixed_answer(role, said) == (payslip_access.ANSWER_FR if said in demande else payslip_access.ANSWER), (role, said)
+        assert payslip_access.fixed_answer("hr", said) is None and payslip_access.fixed_answer("new_hire", said) is None, said    # HR sees them, logged
+    for said in ["Show me my payslip for December 2026.", "My overtime is missing from my October 2026 payslip.", "Why is my pay lower this month?",
+                 "How much of my salary am I paid if I am off sick for a long time?", "Compare my September and October payslips",
+                 "Show me October's payslip", "Je veux voir ma fiche de paie de Novembre", "Quelle est ma rémunération ?",
+                 "Est-ce que ma prime de décembre est sur ma fiche de paie ?", "When is payday?", "", None]:
+        assert payslip_access.fixed_answer("employee", said) is None, said
+    assert "not managers" in payslip_access.ANSWER and "Payslips page" in payslip_access.ANSWER       # the 19 Nov reply sent people to a manager page
+
+
+@test
+def a_policy_section_whose_topic_the_question_names_is_always_found():
+    import policy
+    paid, sick, holidays, carry = ({"title": t, "text": ""} for t in ("Paid leave (congés payés)", "Sick leave", "Public holidays", "Carry forward"))
+    assert policy.topic_names("Paid leave (congés payés)") == ["paid leave", "conges payes"] and policy.topic_names("Payslips") == ["payslips"]
+    # the real scores of "paid leave in December restrictions" (17 Nov): paid leave was not even third
+    scored = [(0.50, holidays), (0.49, sick), (0.49, carry), (0.45, paid)]
+    assert policy.pick(scored, "paid leave in December restrictions") == [paid, holidays]
+    assert policy.pick(scored, "congés payés en décembre : quelles restrictions ?") == [paid, holidays]
+    assert policy.pick(scored, "Paid leave or sick leave in December?") == [sick, paid]                 # both named: both, in score order
+    assert policy.pick(scored, "Any restrictions in December?") == [holidays, sick]                     # nothing named: by meaning, as before
+    assert policy.pick([(0.31, holidays), (0.29, paid)], "Is it a holiday?") == [holidays]              # below 0.30 and not named: left out
+    assert policy.names_topic("Is 14 July a public holiday?", holidays) and policy.names_topic("Can I see my payslip?", {"title": "Payslips"})
+    assert not policy.names_topic("I was sick of waiting", sick) and not policy.names_topic("unpaid leave?", paid)
+
+
+@test
+def the_nightly_law_sync_is_started_by_launchd_from_this_folder():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "labour_code"))
+    import schedule
+    job = schedule.job("/Users/x/Agent HRM", "/usr/bin/python3")
+    assert job["Label"] == schedule.LABEL and job["StartCalendarInterval"] == {"Hour": 2, "Minute": 30} and job["RunAtLoad"] is False
+    shell, flag, command = job["ProgramArguments"]
+    assert (shell, flag) == ("/bin/sh", "-c") and command.startswith("cd '/Users/x/Agent HRM' && env -u OPENAI_API_KEY '/usr/bin/python3' labour_code/sync.py")
+    assert command.endswith(">> '/Users/x/Agent HRM/labour_code/sync.log' 2>&1")
+    assert "'/tmp/it'\\''s'" in schedule.job("/tmp/it's", "py")["ProgramArguments"][2]          # a quote in the path stays one argument
+
+
+@test
 def a_cv_is_checked_before_anything_is_saved():
     good = pdf_text.make_pdf([("h1", "Inès Garnier"), ("p", "Data analyst, 3 years of SQL.")])
     assert careers.check_cv(good) is None
@@ -2073,6 +2126,13 @@ def a_cv_is_checked_before_anything_is_saved():
     assert "too big" in careers.check_cv(good + b"0" * careers.MAX_CV_BYTES)
     assert "must be a PDF" in careers.check_cv(b"MZ\x90\x00 a renamed program") and "must be a PDF" in careers.check_cv(b"\x89PNG\r\n\x1a\n" + b"0" * 50)
     assert "password" in careers.check_cv(good + b"\n/Encrypt << /Filter /Standard >>")
+    # an open action that only says which page to show is not an action: fpdf writes exactly this on a plain CV (refused before 28 Nov)
+    for view in (b"<< /Type /Catalog /OpenAction [3 0 R /FitH null] /PageLayout /OneColumn >>", b"/OpenAction [3 0 R /XYZ 0 792 0]",
+                 b"/OpenAction[0 /Fit]", b"/OpenAction [ 5 0 R /FitR -1.5 .5 612 792 ]"):
+        assert careers.check_cv(good + b"\n" + view) is None, view
+    for marker in (b"/OpenAction [3 0 R /FitH null] /OpenAction 7 0 R", b"/OpenAction [3 0 R /FitH null /JavaScript]", b"/OpenAction <</S /Launch>>",
+                   b"/OpenAction [3 0 R /GoTo]", b"/OpenAction[3 0 R /FitH (x)]"):
+        assert "script or an attachment" in careers.check_cv(good + b"\n" + marker), marker
     for marker in (b"/JavaScript", b"/JS (app.alert(1))", b"/Launch", b"/OpenAction", b"/EmbeddedFile"):
         assert "script or an attachment" in careers.check_cv(good + b"\n" + marker), marker
     for marker in (b"<< /S /JavaScript /JS (app.alert(1)) >>", b"<< /AA << /O 5 0 R >> >>", b"<</Type/Filespec/EF<</F 9 0 R>>/Type/EmbeddedFile>>",

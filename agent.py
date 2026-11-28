@@ -43,7 +43,9 @@ import sensitive
 import tool_guard
 import untrusted
 import welcome_reply
+import roles
 import team_leave
+import payslip_access
 import needs_you
 import onboarding
 import law_status
@@ -999,6 +1001,16 @@ def answer_turn(user_text):
         # guardrail in code: leave asked for on a Saturday, a Sunday or a weekend, with no date, has nothing to count: the answer is fixed (booking_first.py).
         if (fixed := booking_first.weekend_answer(role, user_text)):
             print("  [guard] leave asked for on a weekend, no date: the fixed answer")
+            return fixed_reply(fixed, messages, user_text)
+
+        # guardrail in code: an account with a role the app does not know gets no tool and a fixed answer (roles.py)
+        if (fixed := roles.no_role_answer(role)):
+            print(f"  [guard] unknown role {role!r}: the fixed answer, no tools")
+            return fixed_reply(fixed, messages, user_text)
+
+        # guardrail in code: someone else's payslip or pay, asked by an employee or a manager: only HR sees it (payslip_access.py)
+        if (fixed := payslip_access.fixed_answer(role, user_text)):
+            print("  [guard] asked about someone else's pay: the fixed answer")
             return fixed_reply(fixed, messages, user_text)
 
         # guardrail in code: an employee asking to see the team's leave hears that only the manager sees it, and that they see their own (team_leave.py, #73)
