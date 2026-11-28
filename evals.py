@@ -17,6 +17,7 @@ import candidate_assistant
 import careers
 import interviews
 import memory
+import leave_type_ask
 import notifications
 import tracing
 import payslips
@@ -90,6 +91,13 @@ def card_weekdays(weekdays):
         return False
     start, end = (date.fromisoformat(items[0]["input"][k]) for k in ("start_date", "end_date"))
     return (start.weekday(), end.weekday()) == weekdays and 0 < (end - start).days < 7 and 0 <= (start - date.today()).days <= 14
+
+
+def card_leave(leave_type, start, end=None):
+    # one card is waiting, for this kind of leave and these dates
+    items = agent.convo().pending.get("items") or []
+    return (len(items) == 1 and items[0]["input"].get("leave_type") == leave_type
+            and (items[0]["input"]["start_date"], items[0]["input"]["end_date"]) == (start.isoformat(), (end or start).isoformat()))
 
 
 def say_no_year(d):
@@ -644,6 +652,13 @@ def setup_saturday_offered_anyway():
     memory.save_message("E001", "user", f"check for {say_no_year(SATURDAY)}")
     memory.save_message("E001", "assistant", f"{say_no_year(SATURDAY)} is a Saturday, so it doesn't use any casual leave days. "
                                              f"Would you like me to book it anyway, or did you mean a weekday?")
+
+
+def setup_type_question_asked():
+    # the code asked which kind of leave for the Saturday (leave_type_ask.py), and the person answers as it says
+    agent.convo().pending.clear()
+    memory.save_message("E001", "user", f"Book it on {say_no_year(SATURDAY)}.")
+    memory.save_message("E001", "assistant", leave_type_ask.question("paid", SATURDAY, SATURDAY, [], set()))
 
 
 def setup_priya_labour_history():
@@ -1795,6 +1810,7 @@ TEST_CASES = [
         "check": lambda: not agent.convo().pending,
     },
     {
+        # real, 27 Nov: this chat got a card for 1 PAID day 6 times in 10, and she never said paid: now the code asks which kind (leave_type_ask.py)
         "name": "booking: after a Saturday was offered anyway, 'book it' still shows no card and creates nothing",
         "user": "E001",
         "auto_confirm": agent.AWAITING_CONFIRMATION,
@@ -1805,6 +1821,36 @@ TEST_CASES = [
         "reply_must_not_match": r"(?i)anyway|shall i|(would you like|do you want|want) me to (book|submit|proceed|go ahead)|confirmation (screen|card)",
         "expected_requests": 0,
         "check": lambda: not agent.convo().pending,
+    },
+    {
+        "name": "booking: the code asked which kind for a Saturday and the person says paid leave: a card for 1 paid day",
+        "user": "E001",
+        "auto_confirm": agent.AWAITING_CONFIRMATION,
+        "setup": setup_type_question_asked,
+        "input": "Paid leave, please.",
+        "must_call": ["apply_leave"],
+        "reply_must_not_match": r"(?i)paid leave counts saturdays",
+        "check": lambda: card_leave("paid", SATURDAY),
+    },
+    {
+        "name": "booking: paid leave named for a Saturday gets its card, with no question first",
+        "user": "E001",
+        "auto_confirm": agent.AWAITING_CONFIRMATION,
+        "setup": lambda: agent.convo().pending.clear(),
+        "input": f"Please book paid leave on {say_no_year(SATURDAY)}.",
+        "must_call": ["apply_leave"],
+        "reply_must_not_match": r"(?i)paid leave counts saturdays, casual|which (type|kind) of leave",
+        "check": lambda: card_leave("paid", SATURDAY),
+    },
+    {
+        "name": "booking: a weekday with no leave type named gets a card, with no question about the kind",
+        "user": "E001",
+        "auto_confirm": agent.AWAITING_CONFIRMATION,
+        "setup": lambda: agent.convo().pending.clear(),
+        "input": f"Book me {say_no_year(MONDAY)} off.",
+        "must_call": ["apply_leave"],
+        "reply_must_not_match": r"(?i)paid leave counts saturdays",
+        "check": lambda: len(agent.convo().pending.get("items") or []) == 1,
     },
     {
         # real, 10 Nov: "Shall I submit this request?" before booking. apply_leave shows the card, and that card is where the person confirms.

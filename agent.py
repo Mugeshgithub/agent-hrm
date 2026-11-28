@@ -45,6 +45,7 @@ import needs_you
 import onboarding
 import law_status
 import named_days
+import leave_type_ask
 import policy_gaps
 import policy_grounding
 import guard_events
@@ -616,6 +617,15 @@ def days_named_by_person():
     return named_days.words_naming_days(said)
 
 
+def person_words():
+    """(the person's last messages, newest first, the reply before this message): what leave_type_ask.py reads. From the saved chat, so the app's
+    notes to the assistant never count."""
+    recent = load_recent(convo().user_id, 6)
+    said = [m["content"] for m in reversed(recent) if m["role"] == "user"]
+    before = [m["content"] for m in recent[:-1] if m["role"] == "assistant"] if recent and recent[-1]["role"] == "user" else []
+    return said, (before[-1] if before else "")
+
+
 def run_tool(name, tool_input):
     c = convo()
     me, last_turn = c.user_id, c.last_turn
@@ -679,6 +689,14 @@ def run_tool(name, tool_input):
             return {"error": f"You already have request {found['id']} ({found['status']}), {found['leave_type']} leave, "
                              f"{when_label(found['start_date'], found['end_date'])}. Nothing was submitted and no confirmation was shown.",
                     "already_requested": already_requested(found)}
+        # ask BEFORE any card: the person did not say which kind of leave and paid and casual leave count these dates differently (a Saturday):
+        # the code asks them, the model never chooses for them (leave_type_ask.py). The question is the reply, written by code.
+        said, last_reply = person_words()
+        if (ask := leave_type_ask.question(tool_input["leave_type"], start, end, holidays_of(me), leave_type_ask.types_named(said, last_reply),
+                                           leave_type_ask.french(said[0] if said else ""))):
+            last_turn["type_question"] = ask
+            return {"error": "Not booked and no confirmation was shown: the person did not say which kind of leave, and it changes how many days "
+                             "are counted. The app asks them which one."}
         # refuse BEFORE asking: a request for no days (a Saturday, a Sunday, a public holiday) never gets a confirmation card it could not pass
         if (why := no_days_reason(tool_input["leave_type"], start, end, holidays_of(me))):
             return {"error": f"{why} Nothing was submitted and no confirmation was shown."}
@@ -965,6 +983,7 @@ def answer_turn(user_text):
         last_turn["policy_searches"] = []     # what search_policy was asked and whether it found a section (policy_gaps.py)
         last_turn["sources"] = turn_sources
         last_turn["question"] = user_text   # the employee's own words, used by the labour-law search
+        last_turn["type_question"] = None   # set when a booking needs the person to say which kind of leave (leave_type_ask.py)
         # the search results already in this conversation (search_first.py): an answer from them is checked against them, like this turn's
         earlier = search_first.earlier_results(messages)
         last_turn["earlier_sources"] = []
@@ -1193,6 +1212,16 @@ def answer_turn(user_text):
                 return reply
 
             messages.append(run_uses([{"id": b.id, "name": b.name, "input": b.input} for b in response.content if b.type == "tool_use"]))
+            # the person must say which kind of leave: the reply is the code's question, the model is not asked to write it (leave_type_ask.py)
+            if (ask := last_turn.get("type_question")):
+                print("  [guard] no leave type named and it changes the count: the code asks which one")
+                guards.ended("leave_type", "replaced")
+                if (found := guards.write(me, role, tracing.current_trace_id())):
+                    tracing.tag_trace(guard_events.tags(found))
+                messages.append({"role": "assistant", "content": ask})
+                print(f"\nAgent: {ask}")
+                save_message(me, "assistant", ask)
+                return ask
 
         print("\nAgent: Sorry, that took too many steps. Please try rephrasing.")
         return "(stopped: too many steps)"
