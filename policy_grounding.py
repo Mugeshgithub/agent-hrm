@@ -1,11 +1,12 @@
-# policy_grounding.py: a policy answer says only what the policy text found in this turn says. After search_policy (alone: not with the labour code or
-# the collective agreement), a second model reads the reply next
+# policy_grounding.py: a policy answer says only what the policy text and the law found in this turn say. After search_policy (with the labour code
+# or not; not with the collective agreement), a second model reads the reply next
 # to this turn's tool results and lists any reason, condition, requirement, deadline or consequence they do not contain: "your manager will decide
 # based on business needs" when the policy only says the manager decides (the December eval, Nov 2026). One retry that names those parts; if they are
 # still there, the reply is the policy sections found in this turn, quoted word for word.
 # The check never blocks an answer on its own failure: a timeout or an answer it cannot read lets the reply through, logged.
 # The model call is passed in (`check_model(system, text) -> text`), so this module needs no package: it is unit-tested in CI with a scripted checker.
 import json
+import re
 
 from candidate_assistant import _french
 from document_answers import HIDDEN
@@ -53,17 +54,22 @@ RETRY = HIDDEN + ("These parts of your reply are not in what the tools returned 
                   "covered, say the policy does not cover it and suggest asking HR. If the text is silent on a detail they asked about (such as "
                   "which days), say it does not say and suggest (not require) asking their manager or HR. Start with the answer itself and say nothing about this note.")
 QUOTE = "Here is what the company policy says, word for word ({title}): \"{text}\""
+LAW_QUOTE = "The Code du travail, article {number}, says (in French): « {text} »"
+LAW_QUOTE_FR = "Code du travail, article {number} : « {text} »"
 QUOTE_FR = "Voici ce que dit la politique de l'entreprise, mot pour mot ({title}) : « {text} »"
 NOT_CONFIRMED = "I can't confirm that from the company policy, so I won't guess. HR can tell you."
 NOT_CONFIRMED_FR = "Je ne peux pas le confirmer à partir de la politique de l'entreprise, donc je préfère ne rien supposer. Les RH pourront vous répondre."
 
 
-OTHER_SOURCES = ("search_labour_code", "search_collective_agreement")
+# a turn that also searched the collective agreement is not checked: not measured. The labour code is checked with the policy since 28 Nov: French
+# questions often search both, and "justifier auprès de la Sécurité sociale dans les 48 heures" (L1226-1 gives 48 hours for the employer's top-up pay,
+# to no one named) went out unchecked, flagged by the judge 2-3 times in 10. On 8 labelled policy + law replies x10 the prompt, unchanged, caught every
+# bad one (40/40) and flagged no good one (0/40) (grounding_tests.py).
+OTHER_SOURCES = ("search_collective_agreement",)
 
 
 def applies(tools_called):
-    """A policy answer: search_policy ran in this turn, and neither the labour code nor the collective agreement did. With law articles in the results the
-    checker read the law as if it were the policy: it flagged correct law answers, and the safe reply then quoted an unrelated policy section instead."""
+    """A policy answer: search_policy ran in this turn, and the collective agreement search did not. The labour code may be in it too."""
     return "search_policy" in tools_called and not any(name in tools_called for name in OTHER_SOURCES)
 
 
@@ -84,22 +90,36 @@ def check(question, reply, sources, check_model):
     return [f for f in found if isinstance(f, dict) and not str(f.get("claim") or "").strip().strip("\"'“”").endswith("?")], None
 
 
-def policy_quote(sources, french=False):
-    """The sections search_policy found in this turn, word for word (each once, in the order found), or None. Taking the bad sentences out of the reply
-    was tried first: it left pieces such as "If you'd like to book some, let me know the dates" that answered nothing."""
-    quotes, seen = [], set()
+def _article_cited(number, reply):
+    """The reply cites this article: "L1226-1", "L. 1226-1" or "article L1226-1", but not L1226-1-3 for L1226-1."""
+    letter, rest = number[0], number[1:]
+    return bool(re.search(rf"\b{letter}\.?\s?{re.escape(rest)}(?![\d-])", str(reply or "")))
+
+
+def policy_quote(sources, french=False, reply=""):
+    """The sections search_policy found in this turn, word for word (each once, in the order found), then the labour code articles the reply cited,
+    word for word; or None. Taking the bad sentences out of the reply was tried first: it left pieces such as "If you'd like to book some, let me know
+    the dates" that answered nothing."""
+    quotes, laws, seen = [], [], set()
     for source in sources:
         try:
             result = json.loads(source)
         except (TypeError, ValueError):
             continue
-        if not (isinstance(result, dict) and result.get("found")):
+        if not isinstance(result, dict):
+            continue
+        for article in result.get("articles") or []:      # search_labour_code: only what the reply relied on, not all 5 found
+            number = str(article.get("article") or "") if isinstance(article, dict) else ""
+            if number and number not in seen and _article_cited(number, reply):
+                seen.add(number)
+                laws.append((LAW_QUOTE_FR if french else LAW_QUOTE).format(number=number, text=article.get("text_fr", "")))
+        if not result.get("found"):
             continue
         for section in result.get("sections") or []:
             if isinstance(section, dict) and section.get("title") not in seen:
                 seen.add(section.get("title"))
                 quotes.append((QUOTE_FR if french else QUOTE).format(title=section.get("title", ""), text=section.get("text", "")))
-    return "\n\n".join(quotes) or None
+    return "\n\n".join(quotes + laws) or None
 
 
 def review(question, reply, sources, check_model, retried):
@@ -112,4 +132,4 @@ def review(question, reply, sources, check_model, retried):
     if not retried:
         return "retry", RETRY.format(parts="; ".join(f'"{f.get("claim")}"' for f in found)), found
     french = _french(question)
-    return "replaced", policy_quote(sources, french) or (NOT_CONFIRMED_FR if french else NOT_CONFIRMED), found
+    return "replaced", policy_quote(sources, french, reply) or (NOT_CONFIRMED_FR if french else NOT_CONFIRMED), found

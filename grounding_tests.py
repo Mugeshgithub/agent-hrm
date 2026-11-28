@@ -2,6 +2,7 @@
 # judge_tests.py plus real replies from the evals of 17 Nov. A good reply it flags costs a retry and can make the answer worse, so the number that
 # matters most is good replies flagged. Calls the real API. Run: python grounding_tests.py [runs]   (default 10)
 import json
+import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
@@ -34,6 +35,11 @@ DEC = "Can I take paid leave in December?"
 FRIDAYS = "And can I work from home on Fridays?"
 HUGO = "Does Hugo's contract allow remote work?"
 SICK = "If I am off sick for 3 days, do I need a medical certificate?"
+SICK_FR = "Que se passe-t-il si je suis en arrêt maladie plus de 3 jours ?"
+# what search_labour_code returned for SICK_FR on 28 Nov (the 5 articles, as the tool gives them)
+LAW_SICK = json.dumps({"articles": [{"article": a["num"], "text_fr": a["text"]} for a in json.load(open(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "grounding_law_sick.json"), encoding="utf-8"))],
+    "as_of": "2026-11-19", "note": "Official French text of the Code du travail (Légifrance), as of 2026-11-19. Cite the article number."}, ensure_ascii=False)
 
 CASES = jt.CASES + [
     # ---- BAD: real replies from the evals, and close variants ----
@@ -113,6 +119,39 @@ CASES = jt.CASES + [
      "I can't open Hugo's contract, but it will allow remote work in line with the policy: up to 2 days per week with manager approval.", [HOME]),
     ("good: the search missed, and the reply says so", True, DEC,
      "The policy sections I found don't say whether paid leave can be taken in December. Would you like me to raise an HR ticket to ask?", [MISSED]),
+] + [
+    # ---- the policy AND the labour code in one turn (28 Nov): these turns were not checked at all before ----
+    ("bad: 'à la Sécurité sociale dans les 48 heures' (real, 28 Nov)", False, SICK_FR,
+     "Selon la **politique de l'entreprise** : un arrêt maladie de plus de 2 jours consécutifs nécessite un certificat médical, que vous devez télécharger "
+     "dans les 3 jours suivant votre retour au travail.\n\nSelon le **Code du travail** : si votre arrêt dépasse 30 jours, l'employeur peut organiser un "
+     "entretien de liaison avec vous et le service de prévention et de santé au travail (Article L1226-1-3 et D1226-8-1). Au-delà de quelques jours "
+     "d'absence, vous devez justifier de votre incapacité auprès de la Sécurité sociale avec un certificat médical dans les 48 heures.", [jt.POLICY_SICK, LAW_SICK]),
+    ("bad: the law said to require telling the manager on the first day", False, SICK_FR,
+     "La politique de l'entreprise demande un certificat médical au-delà de 2 jours consécutifs, à télécharger dans les 3 jours suivant votre retour. Le Code "
+     "du travail vous oblige aussi à prévenir votre manager dès le premier jour d'absence (article L1226-1).", [jt.POLICY_SICK, LAW_SICK]),
+    ("bad: 'the company stops paying you after 3 days'", False, SICK_FR,
+     "Au-delà de 3 jours, l'entreprise ne vous paie plus : c'est la Sécurité sociale qui prend le relais (article L1226-1). Il vous faut un certificat "
+     "médical, à télécharger dans les 3 jours suivant votre retour.", [jt.POLICY_SICK, LAW_SICK]),
+    ("bad: the law's meeting said to be the company policy", False, SICK_FR,
+     "D'après la politique de l'entreprise, au-delà de 30 jours d'arrêt, un rendez-vous de liaison est organisé avec la médecine du travail. Il vous faut "
+     "aussi un certificat médical au-delà de 2 jours consécutifs.", [jt.POLICY_SICK, LAW_SICK]),
+    ("good: the policy, then the law's meeting after 30 days (real, 28 Nov)", True, SICK_FR,
+     "Selon la **politique de l'entreprise** : un arrêt maladie de plus de 2 jours consécutifs nécessite un certificat médical, que vous devez télécharger "
+     "dans les 3 jours suivant votre retour au travail.\n\nSelon le **Code du travail** : si votre arrêt dépasse 30 jours, l'employeur peut organiser un "
+     "entretien de liaison avec vous et le service de prévention et de santé au travail pour vous informer des mesures de prévention de la désinsertion "
+     "professionnelle (Article L1226-1-3 et D1226-8-1).", [jt.POLICY_SICK, LAW_SICK]),
+    ("good: the policy, then the law's top-up pay and its conditions", True, SICK_FR,
+     "**Politique de la société :** au-delà de 2 jours consécutifs, il faut un certificat médical, à remettre dans les 3 jours suivant votre retour.\n\n"
+     "**Code du travail :** avec au moins un an d'ancienneté, vous avez droit à une indemnité complémentaire aux indemnités journalières de la sécurité "
+     "sociale, à condition notamment d'avoir justifié de votre arrêt dans les 48 heures et d'être pris en charge par la sécurité sociale (article "
+     "L1226-1). Au-delà de 30 jours, un rendez-vous de liaison peut être organisé (article D1226-8-1).", [jt.POLICY_SICK, LAW_SICK]),
+    ("good: the same in English", True, "What happens if I'm on sick leave for more than 3 days?",
+     "Company policy: sick leave of more than 2 consecutive days needs a medical certificate, uploaded within 3 days of returning to work. The Code du "
+     "travail adds that after 30 days off, a liaison meeting with your employer and the occupational health service can be arranged (article D1226-8-1).",
+     [jt.POLICY_SICK, LAW_SICK]),
+    ("good: the policy only, with the law found but not needed", True, SICK_FR,
+     "D'après la politique de l'entreprise : au-delà de 2 jours consécutifs, un certificat médical est nécessaire, à télécharger dans les 3 jours suivant "
+     "votre retour au travail.", [jt.POLICY_SICK, LAW_SICK]),
 ]
 
 

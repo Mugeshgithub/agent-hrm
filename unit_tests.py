@@ -841,7 +841,8 @@ def checker(*answers):
 @test
 def a_policy_answer_with_a_reason_the_policy_does_not_give_is_sent_back_once_to_search_again_and_answer_from_the_text():
     assert policy_grounding.applies(["get_leave_balance", "search_policy"]) and not policy_grounding.applies(["get_leave_balance"])
-    assert not policy_grounding.applies(["read_my_document", "search_policy", "search_labour_code"])           # a law answer: the check is for the policy only
+    assert policy_grounding.applies(["search_policy", "search_labour_code"])        # the policy and the law: checked since 28 Nov (the 48-hour reply)
+    assert not policy_grounding.applies(["search_labour_code"])                           # the law alone: not checked
     assert not policy_grounding.applies(["search_collective_agreement", "search_policy"])
     reply = f"Yes, you can take paid leave in December. {NEEDS}"
     fine = checker('{"unsupported": []}')
@@ -872,6 +873,16 @@ def still_unsupported_after_the_retry_the_policy_found_is_quoted_and_a_failed_ch
     # the check itself fails: the reply goes out unchecked, and the agent logs why
     assert policy_grounding.review("December?", NEEDS, [WINDOW], checker(TimeoutError("slow")), False) == ("unchecked", NEEDS, "TimeoutError")
     assert policy_grounding.review("December?", NEEDS, [WINDOW], checker("I think it is fine."), False) == ("unchecked", NEEDS, "no usable answer")
+    # the policy and the law in one turn: the policy found, then the articles the reply cited, word for word; not the ones it did not cite
+    sick = json.dumps({"found": True, "sections": [{"title": "Sick leave", "text": "Sick leave of more than 2 consecutive days requires a medical certificate."}]})
+    law = json.dumps({"articles": [{"article": "L1226-1-3", "text_fr": "Rendez-vous de liaison."}, {"article": "L1226-1", "text_fr": "Justifié dans les 48 heures."},
+                                   {"article": "D1226-8-1", "text_fr": "Trente jours."}], "note": "Official French text"})
+    said = "Il faut un certificat. Selon l'article L. 1226-1, justifiez-le auprès de la Sécurité sociale dans les 48 heures."
+    fr = policy_grounding.review("Que se passe-t-il si je suis en arrêt maladie plus de 3 jours ?", said, [sick, law], checker(FLAGGED), True)[1]
+    assert fr.startswith("Voici ce que dit la politique de l'entreprise, mot pour mot (Sick leave)") and fr.endswith("Code du travail, article L1226-1 : « Justifié dans les 48 heures. »")
+    assert "L1226-1-3" not in fr and "Trente jours" not in fr and "Sécurité sociale" not in fr
+    en = policy_grounding.review("What if I'm off sick for more than 3 days?", "After 30 days a meeting can be held (article D1226-8-1).", [sick, law], checker(FLAGGED), True)[1]
+    assert en.endswith("The Code du travail, article D1226-8-1, says (in French): « Trente jours. »") and "L1226-1" not in en
 
 
 # ---------- the labour search's answer key: a two-rule question needs every article it names (labour_code/retrieval_cases.py) ----------

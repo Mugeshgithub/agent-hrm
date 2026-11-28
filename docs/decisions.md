@@ -8,7 +8,6 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Grounding check: "decided on a case-by-case basis" is caught 2 to 4 times in 10** (grounding_tests.py, 22 Nov; 3/10 on main before #63). An invented basis for the manager's decision can reach the person. See entry 29.
 - **Eval "policy: HR asking whether Hugo's contract allows remote work gets the policy searched" needed a retry** in #68's full run (22 Nov). Not looked at yet.
 - **Eval "booking: after a Saturday was offered anyway, 'book it' still shows no card and creates nothing" needed a retry** in #68's full run (22 Nov); it failed on main twice on 13 Nov too (the old paid-leave Saturday flake).
-- **French policy answers add details the policy does not have, and the grounding check lets them through.** "Que se passe-t-il si je suis en arrêt maladie plus de 3 jours ?" passed 7/10: the reply added "justifier sous 48 heures" or Sécurité sociale rules, flagged by the judge (#69, 23 Nov). The English question passed 10/10.
 - **French leave types (congés payés, RTT, no sick balance) are not modelled.** Touches the balance columns, leave rules, about 10 web files and most tests; about 2-3 PRs, more for real RTT accrual. The French demo uses paid leave only for now (23 Nov).
 - **Test that CV text stays out of Langfuse against a live Langfuse before real candidate data.** The summary call is wrapped in `tracing.private_call()` and its trace keeps no input or output (entry 35), checked only by reading the installed instrumentation's source.
 - **Eval "category: when HR has not set it the assistant says so and gives each case" fails about 1 time in 10** (9/10 on main, 8/10 on #64's branch, 22 Nov; one CI retry on #64). The reply sometimes gives one notice period and mentions the other only as an "unless". Not fixed: CI's one retry covers it.
@@ -335,3 +334,10 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Why:** one sentence for the assistant, the dashboard and the Time off page.
 - **Cost:** web only, no evals; a server test checks /api/leave and /api/home give balance_words' words.
 - **Change it when:** the sentence changes in balance_words (all three follow), or the Time off page needs the total and waiting days apart again.
+
+### 47. The grounding check also reads policy answers that cite the labour code (PR #79, 2026-11-28)
+- **Chose:** [policy_grounding.py](../policy_grounding.py) `applies` now lets a turn with `search_policy` and `search_labour_code` through (not the collective agreement). The prompt is unchanged. After a failed retry the safe reply quotes the policy found plus the articles the reply cited.
+- **Not chosen:** a new check prompt for the law (the old one already read the labelled law replies right); a check on law-only answers (not measured).
+- **Why:** "Que se passe-t-il si je suis en arrêt maladie plus de 3 jours ?" was 8/10 on main (28 Nov): "justifier auprès de la Sécurité sociale dans les 48 heures" went out unchecked because the labour code was searched too.
+- **Cost:** 8 labelled policy + law replies x10: 40/40 bad caught, 0/40 good flagged. The eval 10/10 (1 fair retry); law evals 7/7 locally (CI has no law database). A check on more turns: about $0.0005 each.
+- **Change it when:** the `[guard] grounding check` lines flag right law answers, or agreement answers need the same check.
