@@ -219,16 +219,17 @@ def a_contract_approved_and_rejected_at_once_gets_one_decision():
 
 @test
 def messages_at_once_claim_the_daily_cap_one_after_the_other():
+    noon = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)          # a fixed time: the test once ran across midnight UTC
     for _ in range(ROUNDS):
         fresh()
-        got = race(*[lambda: conversations.claim_spend("default", "E001", 0.20)] * 15)
-        assert len([g for g in got if g]) == 4 and abs(conversations.spent_today("default", "E001") - 0.20) < 1e-9, got     # 4 x 0.05
+        got = race(*[lambda: conversations.claim_spend("default", "E001", 0.20, noon)] * 15)
+        assert len([g for g in got if g]) == 4 and abs(conversations.spent_today("default", "E001", noon) - 0.20) < 1e-9, got     # 4 x 0.05
         day = next(g for g in got if g)
         race(*[lambda: conversations.settle_spend("default", "E001", day, 0.01)] * 4)
-        assert abs(conversations.spent_today("default", "E001") - 0.04) < 1e-9                  # settled to what they cost
-        assert conversations.claim_spend("default", "E001", 0.20) and conversations.claim_spend("default", "E002", 0.20)
+        assert abs(conversations.spent_today("default", "E001", noon) - 0.04) < 1e-9                  # settled to what they cost
+        assert conversations.claim_spend("default", "E001", 0.20, noon) and conversations.claim_spend("default", "E002", 0.20, noon)
         change("UPDATE daily_spend SET dollars = 0.20 WHERE user_id = 'E001'")
-        assert conversations.claim_spend("default", "E001", 0.20) is None
+        assert conversations.claim_spend("default", "E001", 0.20, noon) is None
 
 
 @test
