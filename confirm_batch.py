@@ -10,6 +10,7 @@
 # No AI and no third-party package, so it is unit-tested in CI.
 import re
 
+from approval_balance import now_line
 from document_answers import HIDDEN
 
 MAX_ITEMS = 5
@@ -95,7 +96,9 @@ def outcome(tool, item, result):
         approve = (item.get("input") or {}).get("decision") == "approve"
         reason = "" if ok else (result.get("error") or result.get("message") or "it could not be saved")
         if ok:
-            return ok, reason, f"{'Approved' if approve else 'Rejected'} {label}."
+            balance = (" " + now_line(result["employee_name"], result["leave_type"], result["employee_new_balance"])
+                       if approve and result.get("employee_name") else "")
+            return ok, reason, f"{'Approved' if approve else 'Rejected'} {label}.{balance}"
         return ok, reason, f"Not {'approved' if approve else 'rejected'}, {label}: {reason}"
     ok = bool(result) and "error" not in result and result.get("success", result.get("submitted", True)) is not False
     reason = "" if ok else (result.get("error") or result.get("message") or "it could not be done")
@@ -105,7 +108,9 @@ def outcome(tool, item, result):
 def note(kind, outcomes):
     """The message after Confirm: 'Done.' for a single item (or why it failed), and for several items a count and one line each."""
     if len(outcomes) == 1:
-        ok, reason, _ = outcomes[0]
+        ok, reason, line = outcomes[0]
+        if ok and kind == "decide_leave:approve":
+            return f"Done. {line}"                           # the balance as it is now, by code (approval_balance.py)
         return "Done." if ok else f"Couldn't complete it: {reason}"
     noun = NOUN.get(kind, "actions")
     done = sum(1 for ok, _, _ in outcomes if ok)

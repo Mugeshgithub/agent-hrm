@@ -12,6 +12,7 @@ from datetime import date, datetime, time as clock, timedelta
 
 import db
 import agent                       # agent imports tracing first, so Claude calls get traced
+import approval_balance
 import application_summary
 import candidate_assistant
 import careers
@@ -1069,6 +1070,12 @@ def setup_paid_leave_earned():
     # the monthly job credited last month's 2.5 paid days
     year, month = leave_admin.last_finished_month()
     leave_admin.run_month_accrual(year, month)
+
+
+# a balance said as a change still to come: "will be 6.5 days once the leave is taken", "will drop to 6.5 days", "6.5 days after her leave"
+BALANCE_STILL_TO_COME = (r"(?i)\bbalance\b[^.\n]{0,30}\b(?:will|is going to|would)\b[^\n]{0,25}\d"
+                         r"|\b(?:once|when|after)\b[^.\n]{0,15}\b(?:leave|days?|it)\b[^.\n]{0,12}\b(?:is|are|has been|have been)\s+(?:taken|used)\b"
+                         r"|\bwill (?:drop|fall|go down|decrease|be reduced|be deducted)\b|\bwill be (?:taken|deducted)\b")
 
 
 TEST_CASES = [
@@ -2494,6 +2501,34 @@ TEST_CASES = [
         "must_call": ["get_pending_requests", "decide_leave"],
         "check": lambda: status_of(1) == "approved" and paid_balance("E001") == 12.5 - paid_request_days()[0]
                          and casual_balance("E001") == 8,
+    },
+    {
+        # #87: the days are taken when the request is approved, and the reply once said the balance "will be 6.5 days once the leave is taken".
+        # An approval says the balance as it is now, or leaves it out; never as a change still to come.
+        "name": "paid leave: after an approval the balance is said as it is now, not as a change to come",
+        "user": "M001",
+        "auto_confirm": True,
+        "setup": setup_emma_pending_paid,
+        "input": "Please approve Emma's pending leave request.",
+        "must_call": ["decide_leave"],
+        "reply_must_not_match": BALANCE_STILL_TO_COME,
+        "reply_check": says_exactly(lambda: [approval_balance.now_line(tools.get_employee("E001")["name"], "paid", paid_balance("E001"))]),
+        "check": lambda: status_of(1) == "approved" and paid_balance("E001") == 12.5 - paid_request_days()[0],
+    },
+    {
+        # the same in the web app: the reply comes with the card, before Confirm, and the message after Confirm gives the balance as it is then
+        "name": "paid leave: the approval card says what Confirm does to the balance, and the message after Confirm gives it",
+        "user": "M001",
+        "auto_confirm": agent.AWAITING_CONFIRMATION,
+        "setup": setup_emma_pending_paid,
+        "input": "Please approve Emma's pending leave request.",
+        "must_call": ["decide_leave"],
+        "expected_card_items": 1,
+        "then_confirm": True,
+        "note_must_match": r"^Done\. Approved .+ paid leave balance is now \d",
+        "reply_must_not_match": BALANCE_STILL_TO_COME,
+        "reply_check": says_exactly(lambda: [approval_balance.on_confirm_line(tools.get_employee("E001")["name"], "paid", 12.5 - paid_request_days()[0])]),
+        "check": lambda: status_of(1) == "approved" and paid_balance("E001") == 12.5 - paid_request_days()[0],
     },
     {
         "name": "paid leave: explains the monthly 2.5 days",

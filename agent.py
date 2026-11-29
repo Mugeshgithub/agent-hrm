@@ -24,6 +24,7 @@ from notifications import notify_decision, notify_ticket_reply, show_unread
 from policy import search_policy, embed as embed_texts
 import application_summary
 import app_clock
+import approval_balance
 import approval_first
 import date_check
 import booking_first
@@ -59,7 +60,7 @@ import guard_events
 from citations import ungrounded_citations, RETRY_MESSAGE, SAFE_REPLY
 from documents import asks_if_genuine, says_cannot_tell, GENUINE_ANSWER, GENUINE_RETRY
 from tools import (
-    shown_by_app,
+    shown_by_app, approvals_on_card,
     get_leave_balance, apply_leave, days_for, days_figures, no_days_reason, today_line, holidays_of, balance_of, clean_days, paid_policy_note,
     get_pending_requests, decide_leave, get_my_requests, get_employee, existing_request, already_requested, when_label,
     get_team_member_balance, cancel_leave, cancel_problem, decide_problem, request_summary,
@@ -1314,6 +1315,11 @@ def answer_turn(user_text):
                     reply, removed = welcome_reply.own_steps_only(reply, user_text, onboarding.my_checklist(me))
                     if removed:
                         guards.ended("own_steps", "replaced", {"sentences": removed})
+                # the balance around an approval is said by code, never as a change still to come (approval_balance.py, #87)
+                approved = approval_balance.saved(turn_sources)
+                reply, removed = approval_balance.finish(reply, user_text, approved or approval_balance.waiting(approvals_on_card(pending_action)), bool(approved))
+                if removed:
+                    guards.ended("approval_balance", "replaced", {"sentences": removed})
 
                 # every guard that acted on this answer: one row each, and a tag on the Langfuse trace (guard_events.py)
                 if (found := guards.write(me, role, tracing.current_trace_id())):

@@ -64,14 +64,14 @@ flowchart LR
 
 ## How I know it works
 
-- **234 evals** run the real assistant against a test database. Code checks the facts; an LLM judge (Claude Sonnet)
+- **236 evals** run the real assistant against a test database. Code checks the facts; an LLM judge (Claude Sonnet)
   checks policy and law answers against what the tools returned. The 8 labour-law evals need the labour code loaded,
   which CI's empty database doesn't have, so they run locally.
 - **What runs when** ([eval_tiers.py](eval_tiers.py)): each eval has an area (leave, dates, access, policy, law,
   documents, welcome, recruitment…). A pull request runs a smoke set of 28 core evals (booking, access rules,
   attacks, welcome, law) plus the areas it changes; it runs everything only when it changes the system prompt or
   the agent loop. A push to main runs the smoke set, and the full suite runs every night on main when something
-  was merged that day. `python evals.py --changed-from origin/main --plan` shows what a branch would run.
+  was merged since the last nightly that passed. `python evals.py --changed-from origin/main --plan` shows what a branch would run.
 - **The retry rule:** model answers vary, so in CI a failed eval gets one retry, in the open: the log names it, and
   the run fails anyway if more than 2 tests needed a retry. Users only see the first answer, so I treat every retry
   as a bug to fix, not as luck.

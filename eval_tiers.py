@@ -119,7 +119,7 @@ FULL_FILES = {"judge.py", "judge_parse.py", "eval_retry.py", "eval_patterns.py",
 # files that change no answer of the assistant: no evals at all
 NO_EVALS = re.compile(r"^(?:docs/|web/|README\.md$|NOTES\.md$|\.vscode/|.*_tests\.py$|unit_tests\.py$|eval_tiers\.py$|generate_people\.py$|testdb\.py$|docker-compose\.yml$)")
 FILE_AREAS = {
-    "tools.py": {"leave"}, "booking_first.py": {"leave"}, "existing_first.py": {"leave"}, "approval_first.py": {"leave"},
+    "tools.py": {"leave"}, "booking_first.py": {"leave"}, "existing_first.py": {"leave"}, "approval_first.py": {"leave"}, "approval_balance.py": {"leave"},
     "confirm_batch.py": {"leave"}, "leave_admin.py": {"leave"}, "leave_jobs.py": {"leave"}, "hr_queries.py": {"leave"},
     "leave_type_ask.py": {"leave"},
     "date_check.py": {"dates", "leave"}, "named_days.py": {"dates", "leave"}, "app_clock.py": {"dates", "leave"},

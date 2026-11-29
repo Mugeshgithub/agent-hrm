@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "0 2 * * *"      # the full eval suite every night on main, 02:00 UTC
+    - cron: "23 2 * * *"     # the full eval suite every night on main, 02:23 UTC (GitHub delays or drops runs at the start of an hour: 8 hours on 29 Nov)
 
 jobs:
   unit-tests:
@@ -69,6 +69,7 @@ jobs:
     # the agent loop; a push to main runs the smoke set; every night, main runs everything. Run by hand, it does what the branch changes, or
     # everything with "full".
     needs: unit-tests
+    permissions: {contents: read, actions: read}      # actions: which commit the last nightly checked
     if: github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     services:
@@ -89,8 +90,13 @@ jobs:
       - run: pip install -r requirements.txt
       - name: python evals.py (what this event needs)
         run: |
-          if [ "$EVENT" = "schedule" ] && [ -z "$(git log --since='25 hours ago' --format=%h HEAD)" ]; then
-            echo "Nothing merged to main since the last nightly run: no evals (nothing to pay for)."
+          # the commit of the last nightly that passed, not "merged in the last 25 hours": a late or dropped night must not lose a merge
+          last=""
+          if [ "$EVENT" = "schedule" ]; then
+            last=$(gh run list --workflow ci.yml --branch main --event schedule --status success --limit 1 --json headSha -q '.[0].headSha' || true)
+          fi
+          if [ "$EVENT" = "schedule" ] && [ "$last" = "$(git rev-parse HEAD)" ]; then
+            echo "Nothing merged to main since the last nightly run that passed: no evals (nothing to pay for)."
           elif [ "$EVENT" = "schedule" ] || [ "$FULL" = "true" ]; then
             python evals.py
           elif [ "$EVENT" = "pull_request" ]; then
@@ -101,6 +107,7 @@ jobs:
             python evals.py --changed-from origin/main
           fi
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           FULL: ${{ inputs.full }}
           BASE: ${{ github.base_ref }}
