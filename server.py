@@ -73,7 +73,7 @@ app = FastAPI(title="CognivexAI HR API")
 if not os.getenv("HRM_SESSION_SECRET"):
     print("HRM_SESSION_SECRET is not set: using a random one, so a restart signs everyone out. Fine for a local demo only.")
 app.add_middleware(SessionMiddleware, secret_key=os.getenv("HRM_SESSION_SECRET") or secrets.token_hex(32),
-                   same_site="lax", https_only=False, max_age=60 * 60 * 12)
+                   same_site="lax", https_only=os.getenv("HRM_ENV") == "production", max_age=60 * 60 * 12)
 
 
 # ---------- session ----------
@@ -125,6 +125,17 @@ SIGN_IN_BY_ADDRESS = rate_limits.Throttle("sign_in_by_address", 30, 600)    # 30
 
 def address_of(request: Request):
     return (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
+
+
+@app.get("/api/health")
+def health():
+    # for the server's own check (docker): the app answers and reaches its database. Says nothing else.
+    conn = db.get_conn()
+    try:
+        conn.execute("SELECT 1")
+    finally:
+        conn.close()
+    return {"ok": True}
 
 
 @app.get("/api/login-options")

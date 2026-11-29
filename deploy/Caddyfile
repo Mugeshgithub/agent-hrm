@@ -1,0 +1,22 @@
+# HTTPS for the app: Caddy gets and renews the certificate itself. No access log (the paths of private links hold tokens).
+# /api goes straight to the API: Caddy replaces any X-Forwarded-For a visitor sends, so the rate limits see the real address.
+{$HRM_DOMAIN} {
+	request_body {
+		max_size 16MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Permissions-Policy "camera=(), geolocation=(), microphone=(self)"
+		-Server
+	}
+	@api path /api/*
+	handle @api {
+		reverse_proxy api:8000
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

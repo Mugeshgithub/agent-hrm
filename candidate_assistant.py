@@ -18,6 +18,7 @@ import interviews
 import jobs
 import number_guard
 import roles
+from server_log import say as print       # nothing of a conversation in a production server's log
 from document_answers import HIDDEN
 from jobs import _rows
 

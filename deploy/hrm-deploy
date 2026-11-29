@@ -1,0 +1,30 @@
+#!/bin/bash
+# hrm-deploy <tag>, on the server: fetch that version, start it, check it answers; go back to the one before if it does not.
+set -euo pipefail
+tag="$1"
+[[ "$tag" =~ ^[0-9a-f]{7,40}$ ]] || { echo "hrm-deploy <tag>: the tag is a commit" >&2; exit 2; }
+set -a; . /etc/hrm.env; set +a
+before=$( [ -f /srv/hrm/tag ] && sed 's/HRM_TAG=//' /srv/hrm/tag || true )
+start() {                     # each step stops it: `set -e` does not work inside `if start`
+  export HRM_TAG="$1"
+  local f
+  docker pull -q "$HRM_REGISTRY/hrm-api:$1" || return 1
+  docker pull -q "$HRM_REGISTRY/hrm-web:$1" || return 1
+  for f in compose.yml Caddyfile; do
+    docker run --rm --entrypoint cat "$HRM_REGISTRY/hrm-api:$1" "/app/deploy/$f" > "/srv/hrm/app/$f.new" || return 1
+    cat "/srv/hrm/app/$f.new" > "/srv/hrm/app/$f" || return 1        # same file, so the running Caddy sees the new text
+  done
+  cd /srv/hrm/app || return 1
+  docker compose up -d --wait --wait-timeout 120 api web || return 1
+  docker compose up -d --wait --wait-timeout 60 caddy || return 1
+  docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+}
+if start "$tag"; then
+  echo "HRM_TAG=$tag" > /srv/hrm/tag
+  docker image prune -af --filter "until=168h" > /dev/null
+  echo "Running $tag"
+else
+  echo "$tag did not start${before:+, going back to $before}" >&2
+  [ -n "$before" ] && start "$before"
+  exit 1
+fi

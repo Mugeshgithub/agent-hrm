@@ -32,7 +32,7 @@ from retrieval_cases import CASES, HOLDOUT, SITUATIONS
 SETS = {"tuning": CASES, "held-out": HOLDOUT, "situations": SITUATIONS}
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT_QUERIES = os.path.join(HERE, "agent_queries.json")
-GENERATED = os.path.join(HERE, "generated_questions.jsonl")    # git-ignored: a person reviews it and copies good ones into retrieval_cases.py
+GENERATED = os.path.join(os.getenv("HRM_CACHE_DIR") or HERE, "generated_questions.jsonl")    # git-ignored: a person reviews it and copies good ones into retrieval_cases.py
 TOP = 5                          # the agent gets the 5 best articles
 MAX_SIZE_CHANGE = 0.02           # articles in force may change by 2% between two applied syncs
 FIRST_SYNC_MAX_SHRINK = 0.02     # the first sync holds when the new data has 2% fewer articles than the live table

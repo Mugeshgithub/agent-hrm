@@ -19,3 +19,8 @@ web_demo.db
 private_files/
 *.db-wal
 *.db-shm
+
+infra/**/.terraform/
+infra/**/terraform.tfvars
+infra/**/*.tfstate*
+infra/**/*.tfplan

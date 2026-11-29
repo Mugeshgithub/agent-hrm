@@ -1,0 +1,18 @@
+# only what the API needs: never secrets, databases, private files or the history
+*
+!*.py
+!requirements.txt
+!hr_policy.md
+!migrations/*.sql
+!labour_code/*.py
+!labour_code/agent_queries.json
+!deploy/start.py
+!deploy/compose.yml
+!deploy/Caddyfile
+*_tests.py
+evals.py
+unit_tests.py
+testdb.py
+measure_prompt.py
+**/__pycache__
+**/.env*
