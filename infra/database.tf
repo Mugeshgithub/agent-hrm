@@ -39,8 +39,8 @@ resource "aws_db_instance" "hrm" {
   backup_window                       = "00:30-01:00"         # UTC: before the law sync
   maintenance_window                  = "sun:03:00-sun:03:30" # UTC
   auto_minor_version_upgrade          = true
-  deletion_protection                 = true
-  skip_final_snapshot                 = false
+  deletion_protection                 = !var.shutdown
+  skip_final_snapshot                 = var.shutdown
   final_snapshot_identifier           = "hrm-final"
   delete_automated_backups            = true
   performance_insights_enabled        = false

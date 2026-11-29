@@ -55,7 +55,7 @@ resource "aws_cloudwatch_metric_alarm" "server_recover" { # broken hardware: AWS
   evaluation_periods  = 2
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
-  alarm_actions       = ["arn:aws:automate:eu-west-3:ec2:recover", aws_sns_topic.alerts.arn]
+  alarm_actions       = ["arn:aws:automate:eu-north-1:ec2:recover", aws_sns_topic.alerts.arn]
 }
 
 resource "aws_cloudwatch_metric_alarm" "db_disk" {

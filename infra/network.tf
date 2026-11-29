@@ -42,7 +42,7 @@ resource "aws_route_table_association" "public" {
 
 resource "aws_vpc_endpoint" "s3" { # free: files reach S3 without the internet
   vpc_id          = aws_vpc.hrm.id
-  service_name    = "com.amazonaws.eu-west-3.s3"
+  service_name    = "com.amazonaws.eu-north-1.s3"
   route_table_ids = [aws_route_table.public.id]
 }
 

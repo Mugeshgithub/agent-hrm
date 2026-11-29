@@ -1,9 +1,9 @@
 # The private files (file_store.py): CVs, contracts, documents. Never public, encrypted, HTTPS only.
 # Versioning is the undo for a file deleted by mistake. Deleted data leaves backups within 7 days: an old version goes 6 days after the deletion,
-# rounded up by S3 to the next midnight UTC, so day 7 at the latest; the database's backups are kept 7 days (database.tf).
+# rounded up by S3 to the next midnight UTC, so day 7 at the latest; the database's backups are kept 7 days at most (backup_days).
 resource "aws_s3_bucket" "files" {
-  bucket = "hrm-files-${data.aws_caller_identity.me.account_id}"
-  lifecycle { prevent_destroy = true }
+  bucket        = "hrm-files-${data.aws_caller_identity.me.account_id}"
+  force_destroy = var.shutdown # otherwise a bucket with a file in it cannot be deleted
 }
 
 resource "aws_s3_bucket_public_access_block" "files" {
@@ -38,7 +38,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "files" {
     id     = "deleted files leave for good"
     status = "Enabled"
     filter {}
-    noncurrent_version_expiration { noncurrent_days = var.backup_days - 1 }
+    noncurrent_version_expiration { noncurrent_days = 6 }
     abort_incomplete_multipart_upload { days_after_initiation = 1 }
     expiration { expired_object_delete_marker = true }
   }

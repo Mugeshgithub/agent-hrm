@@ -6,14 +6,15 @@ terraform {
   }
   backend "s3" { # terraform init -backend-config="bucket=<state_bucket>"
     key          = "hrm/terraform.tfstate"
-    region       = "eu-west-3"
+    region       = "eu-north-1"
     encrypt      = true
     use_lockfile = true
   }
 }
 
 provider "aws" {
-  region = "eu-west-3" # Paris
+  region              = "eu-north-1"     # Stockholm, the one region of this AWS account
+  allowed_account_ids = [var.account_id] # any other account is refused before anything is read or changed
   default_tags { tags = { app = "hrm" } }
 }
 
@@ -21,6 +22,15 @@ provider "aws" {
 variable "domain" {
   type    = string
   default = "hr.cognivexai.eu"
+}
+
+variable "account_id" {
+  type        = string
+  description = "The only AWS account this may touch (the HRM project)"
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.account_id))
+    error_message = "Twelve digits."
+  }
 }
 
 variable "alert_email" {
@@ -35,8 +45,19 @@ variable "monthly_budget_usd" {
 }
 
 variable "backup_days" {
-  type    = number
-  default = 7
+  type        = number
+  default     = 1 # the AWS Free plan's limit: demo data only. 7 before any real person's data (docs/aws.md)
+  description = "Days the database's automatic backups are kept"
+  validation {
+    condition     = var.backup_days >= 1 && var.backup_days <= 7
+    error_message = "1 to 7: deleted data leaves backups within 7 days."
+  }
+}
+
+variable "shutdown" {
+  type        = bool
+  default     = false
+  description = "true only while shutting everything down (docs/aws.md): the data may then be deleted, with no last copy"
 }
 
 variable "db_password_version" {
