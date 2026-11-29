@@ -17,6 +17,7 @@ import db
 import testdb
 testdb.use("unit")          # its own schema in the test database, dropped at the end
 
+import approval_balance
 import approval_first
 import booking_first
 import collective_agreement
@@ -2661,6 +2662,43 @@ def what_the_assistant_is_told_about_the_card_is_true_and_says_there_is_one():
     cb.add(single, "apply_leave", {"x": 1}, {})
     again = cb.tool_result(*cb.add(single, "apply_leave", {"x": 2}, {}), single, "apply_leave", {})
     assert "Only one of these" in again["error"] and "NOT on the card" in again["error"]
+
+
+@test
+def the_balance_after_an_approval_is_the_apps_sentence_and_never_still_to_come():
+    ask, emma = "Please approve Emma's pending leave request.", [{"name": "Emma Laurent", "kind": "paid", "days": 6, "balance": 6.5}]
+    now, then = "Emma Laurent's paid leave balance is now 6.5 days.", "When you press Confirm, Emma Laurent's paid leave balance becomes 6.5 days."
+    # the five replies measured on 29 Nov (#87): the sentence goes, the approval stays, the app's line comes
+    for wrong in ("Her paid balance will drop from 12.5 days to 6.5 days once this leave starts.", "Her balance will be 6.5 days after the leave is taken.",
+                  "Her new paid balance will be 6.5 days.", "Her balance will be 6.5 days after this leave.", "The balance will be 6.5 days after the leave."):
+        reply, removed = approval_balance.finish(f"Emma's leave is approved. {wrong}", ask, emma, True)
+        assert (reply, removed) == (f"Emma's leave is approved.\n\n{now}", 1), wrong
+        assert approval_balance.finish(f"It is ready on the card. {wrong}", ask, emma, False)[0] == f"It is ready on the card.\n\n{then}" or "new paid" in wrong
+    # dates, a notification and somebody else's balance stay; a sentence that also said "approved" is said again
+    for right in ("Emma's leave from 14 to 19 December (6 days) is approved, and she will be notified.", "Emma's leave is approved. Hugo's balance is 8 days."):
+        assert approval_balance.finish(right, ask, emma, True) == (f"{right}\n\n{now}", 0)
+    assert approval_balance.finish("I approved it, and her balance will be 6.5 days after the leave.", ask, emma, True)[0] == f"Approved: Emma Laurent.\n\n{now}"
+    assert approval_balance.finish("Emma has 12.5 paid days, so there is enough.", ask, emma, False)[1] == 0              # true before Confirm
+    assert approval_balance.finish("C'est fait.", "approuve la demande d'Emma", emma, True)[0].endswith("Solde de congés payés maintenant (Emma Laurent) : 6,5 jours.")
+    assert approval_balance.finish("Nothing decided.", ask, [], True) == ("Nothing decided.", 0)
+    # two on the card for the same person add up; a floating holiday has no balance; a rejection or an error says nothing
+    card = [{"employee_name": "Emma", "leave_type": "casual", "days": 1, "balance": 8}, {"employee_name": "Emma", "leave_type": "casual", "days": 2, "balance": 8},
+            {"employee_name": "Emma", "leave_type": "floater", "days": 1, "balance": 0}]
+    assert approval_balance.waiting(card) == [{"name": "Emma", "kind": "casual", "days": 3, "balance": 5}]
+    assert approval_balance.saved([json.dumps({"success": True, "status": "rejected", "request_id": 1}), json.dumps({"error": "x"}), "no json"]) == []
+    item = {"input": {"decision": "approve"}, "details": {"employee_name": "Emma", "when": "Mon 23 Nov 2026", "leave_type": "casual", "days": 1}}
+    done = confirm_batch.outcome("decide_leave", item, {"success": True, "employee_name": "Emma", "leave_type": "casual", "employee_new_balance": 7})
+    assert confirm_batch.note("decide_leave:approve", [done]) == "Done. Approved Emma: Mon 23 Nov 2026 (casual, 1 day). Emma's casual leave balance is now 7 days."
+
+
+@test
+def an_approval_card_gives_the_balances_it_will_leave_from_the_database():
+    r = apply_leave("E001", "paid", d(MON), d(SAT))["request"]
+    pending = {"kind": "decide_leave:approve", "items": [{"input": {"request_id": r["id"], "decision": "approve"}}]}
+    assert approval_balance.waiting(tools.approvals_on_card(pending))[0]["balance"] == 6.5
+    assert tools.approvals_on_card({**pending, "kind": "decide_leave:reject"}) == [] and tools.approvals_on_card({}) == []
+    result = decide_leave("M001", r["id"], "approve")
+    assert approval_balance.saved([json.dumps(result)]) == [{"name": tools.get_employee("E001")["name"], "kind": "paid", "days": r["days"], "balance": 6.5}]
 
 
 @test

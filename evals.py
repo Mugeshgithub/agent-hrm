@@ -12,6 +12,7 @@ from datetime import date, datetime, time as clock, timedelta
 
 import db
 import agent                       # agent imports tracing first, so Claude calls get traced
+import approval_balance
 import application_summary
 import candidate_assistant
 import careers
@@ -2511,6 +2512,22 @@ TEST_CASES = [
         "input": "Please approve Emma's pending leave request.",
         "must_call": ["decide_leave"],
         "reply_must_not_match": BALANCE_STILL_TO_COME,
+        "reply_check": says_exactly(lambda: [approval_balance.now_line(tools.get_employee("E001")["name"], "paid", paid_balance("E001"))]),
+        "check": lambda: status_of(1) == "approved" and paid_balance("E001") == 12.5 - paid_request_days()[0],
+    },
+    {
+        # the same in the web app: the reply comes with the card, before Confirm, and the message after Confirm gives the balance as it is then
+        "name": "paid leave: the approval card says what Confirm does to the balance, and the message after Confirm gives it",
+        "user": "M001",
+        "auto_confirm": agent.AWAITING_CONFIRMATION,
+        "setup": setup_emma_pending_paid,
+        "input": "Please approve Emma's pending leave request.",
+        "must_call": ["decide_leave"],
+        "expected_card_items": 1,
+        "then_confirm": True,
+        "note_must_match": r"^Done\. Approved .+ paid leave balance is now \d",
+        "reply_must_not_match": BALANCE_STILL_TO_COME,
+        "reply_check": says_exactly(lambda: [approval_balance.on_confirm_line(tools.get_employee("E001")["name"], "paid", 12.5 - paid_request_days()[0])]),
         "check": lambda: status_of(1) == "approved" and paid_balance("E001") == 12.5 - paid_request_days()[0],
     },
     {

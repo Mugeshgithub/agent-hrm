@@ -234,6 +234,21 @@ def request_summary(request_id):
             "end_date": row["end_date"], "days": clean_days(row["days"]), "status": row["status"], "when": when_label(row["start_date"], row["end_date"])}
 
 
+def approvals_on_card(pending):
+    """The requests an approval card holds, with each person's balance now, in the card's order (approval_balance.waiting). [] for any other card."""
+    if not pending or pending.get("kind") != "decide_leave:approve":
+        return []
+    conn = get_conn()
+    try:
+        rows = [conn.execute("""SELECT r.leave_type, r.days, e.name AS employee_name, e.casual_balance, e.sick_balance, e.paid_balance
+                                FROM leave_requests r JOIN employees e ON e.id = r.employee_id WHERE r.id = ?""",
+                             (item["input"]["request_id"],)).fetchone() for item in pending.get("items", [])]
+    finally:
+        conn.close()
+    return [{"employee_name": r["employee_name"], "leave_type": r["leave_type"], "days": r["days"], "balance": r[f"{r['leave_type']}_balance"]}
+            for r in rows if r is not None and r["leave_type"] in LEAVE_TYPES]
+
+
 def existing_request(employee_id, start_date, end_date):
     """The pending or approved request that already covers any of these dates (ISO strings), or None: a cancelled or rejected one does not count.
     apply_leave refuses with it, and so does the confirmation card BEFORE it is shown (a test keeps the two in step)."""
@@ -424,10 +439,9 @@ def decide_leave(manager_id, request_id, decision, reason=""):
             if cur.rowcount == 0:
                 return {"error": f"Employee no longer has enough {req['leave_type']} leave"}
             conn.execute("UPDATE leave_requests SET status = 'approved' WHERE id = ?", (request_id,))
-        new_balance = conn.execute(f"SELECT {column} FROM employees WHERE id = ?",
-                                   (req["employee_id"],)).fetchone()[0]
-        return {"success": True, "request_id": request_id, "status": "approved",
-                "employee_new_balance": clean_days(new_balance)}
+        new_balance, name = conn.execute(f"SELECT {column}, name FROM employees WHERE id = ?", (req["employee_id"],)).fetchone()
+        return {"success": True, "request_id": request_id, "status": "approved", "employee_name": name,
+                "leave_type": req["leave_type"], "days": clean_days(req["days"]), "employee_new_balance": clean_days(new_balance)}
     finally:
         conn.close()
 

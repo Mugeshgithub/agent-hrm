@@ -370,3 +370,11 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Why:** a fresh AWS database needs every table, and an empty search would let the assistant say the law has no rule.
 - **Cost:** the columns are written twice (here and in `store.schema`, for `chunks_next`): a test compares them. `vector` needs a user allowed to create extensions, once.
 - **Change it when:** the labour code gets a new column: a new migration and `store.schema` together.
+
+### 52. The balance after an approval is the app's sentence, and the nightly checks from the last one that passed (PR #88, 2026-11-29)
+- **Chose:** [approval_balance.py](../approval_balance.py): when a decision is saved, the model's sentences about that person's balance are taken out and one line gives it as it is now; on the card, a line says what Confirm does; the message after Confirm gives the balance. The nightly starts at 02:23 and skips only when main is the commit the last passing nightly ran on.
+- **Not chosen:** a prompt rule (the main prompt stays); asking the model again (one more call); keeping "merged in the last 25 hours".
+- **Why:** #87: "will be 6.5 days once the leave is taken"; the days come off at approval. The first nightly started 8 hours late (29 Nov); after a late or dropped night the 25 hours could miss a merge.
+- **Cost:** a wrong sentence worded some other way stays, with the app's line under it. After a red night the full suite runs again the next night ($1-2).
+- **Change it when:** the app's lines are wanted for rejections or cancellations too.
+- **Measured:** after an approval 5/10 before, 10/10 now; on the card 10/10.
