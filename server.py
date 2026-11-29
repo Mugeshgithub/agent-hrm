@@ -12,7 +12,8 @@ load_dotenv()
 
 def production_problems(env=os.environ):
     """Why a production server must not start. A random cookie secret signs everyone out at each restart and differs between copies (each
-    would refuse the others' cookies); the demo picker lets anyone in as anyone, with no password."""
+    would refuse the others' cookies); the demo picker lets anyone in as anyone, with no password; files kept on
+    the server's own disk are lost with it."""
     if env.get("HRM_ENV") != "production":
         return []
     problems = []
@@ -20,6 +21,8 @@ def production_problems(env=os.environ):
         problems.append("HRM_SESSION_SECRET is not set (every copy needs the same fixed secret)")
     if env.get("HRM_DEMO_LOGIN"):
         problems.append("HRM_DEMO_LOGIN is set (the demo picker signs anyone in without a password)")
+    if not env.get("HRM_S3_BUCKET"):
+        problems.append("HRM_S3_BUCKET is not set (files on the server's own disk are lost with the server)")
     return problems
 
 
@@ -27,7 +30,7 @@ if (problems := production_problems()):
     raise SystemExit("Refusing to start with HRM_ENV=production: " + "; ".join(problems) + ".")
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
@@ -43,6 +46,7 @@ import conversations
 import db
 import documents
 import employee_files
+import file_store
 import employees
 import hr_lookup
 import hr_queries
@@ -736,11 +740,22 @@ async def read_capped(request: Request, limit: int):
     return b"".join(chunks)
 
 
+def file_response(data, media_type, filename, how, headers=None):
+    # the app sends the bytes itself, whichever storage they come from (file_store.py); no browser or proxy keeps a copy
+    return Response(data, media_type=media_type, headers={"Content-Disposition": f'{how}; filename="{filename}"', "Cache-Control": "private, no-store",
+                                                          "X-Content-Type-Options": "nosniff", **(headers or {})})
+
+
+@app.exception_handler(file_store.FileStoreError)
+def files_unavailable(request: Request, error: file_store.FileStoreError):
+    print(f"  [files] storage error: {error}")
+    return JSONResponse({"detail": file_store.UNAVAILABLE}, status_code=503)
+
+
 def send_file(result):
     if "error" in result:
         raise HTTPException(404, result["error"])
-    return FileResponse(result["path"], media_type=result["media_type"], filename=result["filename"],
-                        content_disposition_type="inline")
+    return file_response(result["data"], result["media_type"], result["filename"], "inline")
 
 
 @app.post("/api/welcome-documents")
@@ -1066,8 +1081,7 @@ def recruitment_history(application_id: int, request: Request):
 @app.get("/api/recruitment/candidates/{application_id}/cv")
 def recruitment_cv(application_id: int, request: Request):
     result = recruitment_result(careers.open_cv(recruiter(request)["id"], application_id))          # HR or the hiring manager; each opening is logged
-    return FileResponse(result["path"], media_type="application/pdf", filename=result["filename"], content_disposition_type="attachment",
-                        headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"})
+    return file_response(result["data"], "application/pdf", result["filename"], "attachment", {"Content-Security-Policy": "sandbox"})
 
 
 @app.get("/api/recruitment/candidates/{application_id}/notes")

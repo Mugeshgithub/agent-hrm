@@ -130,6 +130,9 @@ Labour-law answers also need the labour code loaded and `LABOUR_DB_URL` in `.env
 tables are in the schema `app`, the labour code's in `public`). Without it, the
 assistant says the law database isn't available, and everything else works.
 
+Private files (CVs, contracts, documents) go to `private_files/`, or to the S3 bucket named in `HRM_S3_BUCKET`, which a production server
+needs ([file_store.py](file_store.py)).
+
 The database changes with numbered files in [migrations/](migrations/): add the next number, never edit one that has run.
 
 Tests: `docker compose up -d testdb` once (a throwaway database, in memory), then `python unit_tests.py`: no keys needed. `python evals.py` calls the real models, so each run costs money.

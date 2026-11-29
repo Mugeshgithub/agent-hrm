@@ -21,6 +21,7 @@ import secrets
 import db
 import documents
 import employee_files
+import file_store
 import onboarding
 from tools import get_employee
 
@@ -199,16 +200,18 @@ def add(hr_id, name, data, original_name=""):
         return {"error": "I couldn't index it just now (the search service is down). Nothing was changed. Try again in a moment."}
     stem = secrets.token_hex(16)
     file_name = stem + (".pdf" if kind == "pdf" else ".txt")
-    employee_files._write(file_name, data)
     original = re.sub(r"[^\w .()-]", "_", os.path.basename(original_name or ""))[:120]
-    conn = db.get_conn()
+    conn = None
     try:
+        file_store.put(file_name, data, "application/pdf" if kind == "pdf" else "text/plain")
+        conn = db.get_conn()
         with conn:
             old = conn.execute("SELECT id, file_name FROM collective_agreements WHERE status = 'current'").fetchall()
             for r in old:                       # the one it replaces: kept as a line of history, its file and text deleted
                 conn.execute("UPDATE collective_agreements SET status = 'replaced', file_name = NULL, ended_by = ?, ended_at = now_text() "
                              "WHERE id = ?", (hr_id, r["id"]))
                 conn.execute("DELETE FROM agreement_sections WHERE agreement_id = ?", (r["id"],))
+                file_store.forget(conn, r["file_name"])
             agreement_id = conn.execute(
                 """INSERT INTO collective_agreements (name, original_name, media_type, size_bytes, sha256, file_name, sections, text_status, uploaded_by)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -217,11 +220,12 @@ def add(hr_id, name, data, original_name=""):
             conn.executemany("INSERT INTO agreement_sections (agreement_id, ord, title, text, vector_json) VALUES (?, ?, ?, ?, ?)",
                              [(agreement_id, n, s["title"], s["text"], json.dumps(v)) for n, (s, v) in enumerate(zip(sections, vectors), start=1)])
     except Exception:
-        employee_files._remove(file_name)
+        file_store.discard(file_name)
         raise
     finally:
-        conn.close()
-    employee_files._remove(*[r["file_name"] for r in old])
+        if conn:
+            conn.close()
+    file_store.sweep([r["file_name"] for r in old])
     return {"success": True, "agreement_id": agreement_id, "sections": len(sections), "assistant": "ready" if complete else "partial"}
 
 
@@ -238,9 +242,10 @@ def remove(hr_id):
             conn.execute("UPDATE collective_agreements SET status = 'removed', file_name = NULL, ended_by = ?, ended_at = now_text() WHERE id = ?",
                          (hr_id, row["id"]))
             conn.execute("DELETE FROM agreement_sections WHERE agreement_id = ?", (row["id"],))
+            file_store.forget(conn, row["file_name"])
     finally:
         conn.close()
-    employee_files._remove(row["file_name"])
+    file_store.sweep([row["file_name"]])
     return {"success": True}
 
 
@@ -264,16 +269,16 @@ def summary():
 
 
 def open_file(viewer_id):
-    """The current file's path, type and name, for anyone who works here."""
+    """The current file's bytes, type and name, for anyone who works here."""
     a = _current()
     viewer = get_employee(viewer_id)
     if a is None or viewer is None or not employee_files._active(viewer_id):
         return {"error": "There is no collective agreement."}
-    path = os.path.join(documents.files_dir(), a["file_name"] or "")
-    if not a["file_name"] or not os.path.exists(path):
+    data = file_store.get(a["file_name"])
+    if data is None:
         return {"error": "That file no longer exists."}
     slug = re.sub(r"[^a-z0-9]+", "-", a["name"].lower()).strip("-") or "collective-agreement"
-    return {"path": path, "media_type": a["media_type"], "filename": slug + (".pdf" if a["media_type"] == "application/pdf" else ".txt")}
+    return {"data": data, "media_type": a["media_type"], "filename": slug + (".pdf" if a["media_type"] == "application/pdf" else ".txt")}
 
 
 # ---------- the assistant ----------

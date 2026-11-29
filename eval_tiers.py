@@ -131,7 +131,7 @@ FILE_AREAS = {
     "sensitive.py": {"sensitive"},
     "needs_you.py": {"inbox"}, "notifications.py": {"inbox"},
     "law_status.py": {"law"}, "citations.py": {"law"},
-    "documents.py": {"documents", "welcome"}, "document_answers.py": {"documents", "welcome"}, "employee_files.py": {"documents"},
+    "file_store.py": {"documents", "welcome", "recruitment"}, "documents.py": {"documents", "welcome"}, "document_answers.py": {"documents", "welcome"}, "employee_files.py": {"documents"},
     "contracts.py": {"documents"}, "contract_first.py": {"documents"}, "payslips.py": {"documents"}, "pdf_text.py": {"documents"},
     "welcome.py": {"welcome"}, "welcome_reply.py": {"welcome"}, "onboarding.py": {"welcome", "inbox"}, "onboarding_jobs.py": {"welcome"},
     "checkins.py": {"welcome"},

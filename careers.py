@@ -13,13 +13,13 @@ import base64
 import binascii
 import hashlib
 import json
-import os
 import re
 import secrets
 from datetime import date, datetime, timezone
 
 import db
 import documents
+import file_store
 import jobs
 import retention
 import untrusted
@@ -184,14 +184,11 @@ def apply(job_id, data, cv, now=None):
     name, email, phone, letter = checked["name"], checked["email"], checked["phone"], checked["letter"]
     token = secrets.token_urlsafe(32)
     file_name = f"cv_{secrets.token_hex(16)}.pdf"
-    folder = documents.files_dir()
-    os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, file_name)
-    with open(path, "wb") as f:
-        f.write(cv)
     stamp = (now or datetime.now(timezone.utc).replace(tzinfo=None)).strftime("%Y-%m-%d %H:%M:%S")
-    conn = db.get_conn()
+    conn = None
     try:
+        file_store.put(file_name, cv, "application/pdf")
+        conn = db.get_conn()
         with conn:
             cur = conn.execute(
                 """INSERT INTO applications (job_id, name, email, phone, source, applied_at, stage_changed_at, last_contact_at, cover_letter, cv_file,
@@ -202,10 +199,11 @@ def apply(job_id, data, cv, now=None):
             conn.execute("INSERT INTO application_events (application_id, actor_id, event, to_stage, reason) VALUES (?, NULL, 'added', 'applied', ?)",
                          (cur.lastrowid, "Applied on the careers page" + (" (talent pool: yes)" if data.get("talent_pool") is True else "")))
     except Exception:
-        os.remove(path)                                             # no application, so no file left behind
+        file_store.discard(file_name)                                             # no application, so no file left behind
         raise
     finally:
-        conn.close()
+        if conn:
+            conn.close()
     return {"token": token}
 
 
@@ -269,15 +267,8 @@ def erase(conn, app, reason, by=None):
     conn.execute("INSERT INTO candidate_erasures (application_id, job_id, stage, reason, erased_by) VALUES (?, ?, ?, ?, ?)",
                  (app["id"], app["job_id"], app["stage"], reason, by))
     conn.execute("INSERT INTO application_events (application_id, actor_id, event, reason) VALUES (?, ?, 'erased', ?)", (app["id"], by, reason))
+    file_store.forget(conn, app.get("cv_file"))
     return app.get("cv_file")
-
-
-def _remove_file(name):
-    if name:
-        try:
-            os.remove(os.path.join(documents.files_dir(), name))
-        except FileNotFoundError:
-            pass
 
 
 def withdraw(token):
@@ -293,7 +284,7 @@ def withdraw(token):
             name = erase(conn, app, "Withdrawn and erased by the candidate")
     finally:
         conn.close()
-    _remove_file(name)
+    file_store.sweep([name])
     return {"erased": True}
 
 
@@ -328,15 +319,15 @@ def open_cv(actor_id, application_id):
         return {"error": "No such candidate."}
     if not rows[0]["cv_file"]:
         return {"error": "This candidate has no CV."}
-    path = os.path.join(documents.files_dir(), rows[0]["cv_file"])
-    if not os.path.exists(path):
+    data = file_store.get(rows[0]["cv_file"])
+    if data is None:
         return {"error": "The CV file is missing."}
     conn = db.get_conn()
     with conn:
         conn.execute("INSERT INTO application_events (application_id, actor_id, event, reason) VALUES (?, ?, 'cv opened', 'Opened the CV')",
                      (application_id, actor_id))
     conn.close()
-    return {"path": path, "filename": f"cv-{application_id}.pdf"}
+    return {"data": data, "filename": f"cv-{application_id}.pdf"}
 
 
 # ---------- retention ----------
@@ -373,7 +364,7 @@ def run_retention(today=None, ran_by=None):
     """Erase every candidate whose day has come (retention.py). Safe to run every day. Returns how many, by rule, and nothing personal."""
     today = today or date.today()
     months = jobs.retention_months()
-    done, files = {}, []
+    done = {}
     conn = db.get_conn()
     try:
         with conn:
@@ -382,10 +373,9 @@ def run_retention(today=None, ran_by=None):
                 due, rule = jobs.erase_plan(app, job, months)
                 if due is None or due > today:
                     continue
-                files.append(erase(conn, app, f"Retention ({rule}): erased on {today.isoformat()}", ran_by))
+                erase(conn, app, f"Retention ({rule}): erased on {today.isoformat()}", ran_by)
                 done[rule] = done.get(rule, 0) + 1
     finally:
         conn.close()
-    for name in files:
-        _remove_file(name)
+    file_store.sweep()                                              # these files, and any an earlier day could not delete
     return {"erased": sum(done.values()), "by_rule": done, "on": today.isoformat()}

@@ -16,14 +16,13 @@
 import hashlib
 import io
 import json
-import os
 import re
 import secrets
 import unicodedata
 
 import careers
 import db
-import documents
+import file_store
 import jobs
 from jobs import _rows
 
@@ -264,11 +263,10 @@ def prepare(actor_id, application_id, model):
         return {"error": NOT_FOUND}
     if unavailable(app):
         return {"error": unavailable(app)}
-    path = os.path.join(documents.files_dir(), app["cv_file"])
-    if not os.path.exists(path):
+    data = file_store.get(app["cv_file"])
+    if data is None:
         return {"error": CV_MISSING}
-    with open(path, "rb") as f:
-        cv = normalise(pdf_text(f.read()))
+    cv = normalise(pdf_text(data))
     if len(cv) < MIN_TEXT_CHARS:
         return {"error": NO_TEXT}
     requirements = _requirements(job)
