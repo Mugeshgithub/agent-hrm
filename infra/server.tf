@@ -7,6 +7,7 @@ resource "aws_ecr_repository" "image" {
   for_each             = toset(["hrm-api", "hrm-web"])
   name                 = each.key
   image_tag_mutability = "IMMUTABLE"
+  force_delete         = var.shutdown
   image_scanning_configuration { scan_on_push = true }
 }
 
@@ -24,7 +25,7 @@ resource "aws_ecr_lifecycle_policy" "image" {
 # the keys the owner types in by hand (docs/aws.md): Terraform makes the empty entry and never reads or writes its value
 resource "aws_secretsmanager_secret" "app" {
   name                    = "hrm/app"
-  recovery_window_in_days = 7
+  recovery_window_in_days = var.shutdown ? 0 : 7 # 0: the name is free at once, for the rebuild
 }
 
 resource "aws_instance" "server" {
@@ -45,7 +46,7 @@ resource "aws_instance" "server" {
   credit_specification { cpu_credits = "standard" } # never a surprise bill for CPU
   user_data = templatefile("${path.module}/server.sh.tftpl", {
     domain    = var.domain
-    registry  = "${data.aws_caller_identity.me.account_id}.dkr.ecr.eu-west-3.amazonaws.com"
+    registry  = "${data.aws_caller_identity.me.account_id}.dkr.ecr.eu-north-1.amazonaws.com"
     bucket    = aws_s3_bucket.files.id
     secret    = aws_secretsmanager_secret.app.name
     parameter = aws_ssm_parameter.db_url.name

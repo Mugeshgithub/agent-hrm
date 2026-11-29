@@ -1,11 +1,12 @@
 # terraform test, without AWS: what must stay true of the plan.
 mock_provider "aws" {
   mock_data "aws_caller_identity" { defaults = { account_id = "123456789012" } }
-  mock_data "aws_availability_zones" { defaults = { names = ["eu-west-3a", "eu-west-3b"] } }
+  mock_data "aws_availability_zones" { defaults = { names = ["eu-north-1a", "eu-north-1b"] } }
   mock_data "aws_iam_policy_document" { defaults = { json = "{}" } }
 }
 
 variables {
+  account_id  = "123456789012"
   alert_email = "someone@example.com"
 }
 
@@ -17,8 +18,8 @@ run "the_rules_that_must_not_change" {
     error_message = "The database is private, encrypted, protected and one copy."
   }
   assert {
-    condition     = aws_db_instance.hrm.backup_retention_period == 7 && one(aws_s3_bucket_lifecycle_configuration.files.rule[0].noncurrent_version_expiration).noncurrent_days == 6
-    error_message = "Deleted data leaves backups within 7 days (S3 rounds up to the next midnight, so 6)."
+    condition     = aws_db_instance.hrm.backup_retention_period == 1 && one(aws_s3_bucket_lifecycle_configuration.files.rule[0].noncurrent_version_expiration).noncurrent_days == 6
+    error_message = "Free plan: 1 day of database backups. Deleted data leaves backups within 7 days (S3 rounds up to the next midnight, so 6)."
   }
   assert {
     condition     = one(aws_s3_bucket_versioning.files.versioning_configuration).status == "Enabled"
@@ -40,4 +41,23 @@ run "the_rules_that_must_not_change" {
     condition     = toset([for n in aws_budgets_budget.month.notification : n.threshold]) == toset([50, 80, 100])
     error_message = "Alerts at 50, 80 and 100%."
   }
+  assert {
+    condition     = !aws_db_instance.hrm.skip_final_snapshot && !aws_s3_bucket.files.force_destroy && aws_secretsmanager_secret.app.recovery_window_in_days == 7 && alltrue([for r in aws_ecr_repository.image : !r.force_delete])
+    error_message = "Nothing that holds data can be deleted by accident."
+  }
+}
+
+run "a_shutdown_leaves_nothing_behind" {
+  command = plan
+  variables { shutdown = true }
+  assert {
+    condition     = !aws_db_instance.hrm.deletion_protection && aws_db_instance.hrm.skip_final_snapshot && aws_s3_bucket.files.force_destroy && aws_secretsmanager_secret.app.recovery_window_in_days == 0 && alltrue([for r in aws_ecr_repository.image : r.force_delete])
+    error_message = "Everything can be deleted, and the secret's name is free for the rebuild."
+  }
+}
+
+run "eight_days_of_backups_are_refused" {
+  command = plan
+  variables { backup_days = 8 }
+  expect_failures = [var.backup_days]
 }

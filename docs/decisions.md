@@ -394,3 +394,11 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Cost:** a deploy or a broken server is downtime. An erased person could be restored from a backup for 7 days: after a restore, erase again.
 - **Change it when:** downtime is not acceptable (two copies and a load balancer), or 2 GB is too little.
 - **Measured:** app 170 MB, law sync 260-325 MB. The plan was tested without AWS; nothing has been created.
+
+### 55. Stockholm, one day of backups, and a shutdown that can be undone (PR #91, 2026-11-29)
+- **Chose:** Stockholm, in an AWS project of its own; Terraform and the release script refuse any other account. 1 day of database backups, demo data only. Destroying needs `shutdown=true` first, and never reaches Terraform's records bucket ([docs/aws.md](aws.md)). Terraform runs in Docker ([infra/tf.sh](../infra/tf.sh)), with the sign-in renewed while it runs.
+- **Not chosen:** Paris (this kind of account has one region, set by country; leaving it cannot be undone); the Paid plan for now; keeping the address and the secret while down ($4 a month).
+- **Why:** save the credits. Found on the way: S3's rule was computed from the backup days (1 would have made it 0, invalid), and destroy was refused by the files bucket and the database.
+- **Cost:** a rebuild starts empty: keys, DNS, law articles and accounts again.
+- **Change it when:** real data comes: Paid plan, 7 days of backups.
+- **Measured:** the same 38 resources as the approved plan; 6 rules broken on purpose, 6 caught; another account refused. Destroy itself has not run on AWS.

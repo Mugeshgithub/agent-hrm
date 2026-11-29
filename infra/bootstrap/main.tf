@@ -7,15 +7,18 @@ terraform {
   }
 }
 
+variable "account_id" { type = string }
+
 provider "aws" {
-  region = "eu-west-3"
+  region              = "eu-north-1"
+  allowed_account_ids = [var.account_id]
 }
 
 data "aws_caller_identity" "me" {}
 
 resource "aws_s3_bucket" "state" {
   bucket = "hrm-terraform-${data.aws_caller_identity.me.account_id}"
-  lifecycle { prevent_destroy = true }
+  lifecycle { prevent_destroy = true } # and no force_destroy: AWS refuses to delete it while it holds anything
 }
 
 resource "aws_s3_bucket_versioning" "state" {

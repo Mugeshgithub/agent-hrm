@@ -1,12 +1,14 @@
 #!/bin/bash
-# deploy/release.sh, on the owner's Mac after `aws sso login`: build main's current commit for the server, send it to AWS, start it there.
+# deploy/release.sh, on the owner's Mac after `aws login --region eu-north-1`: build main's current commit for the server, send it to AWS, start it there.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "Uncommitted changes: commit or stash them first." >&2; exit 1; }
 git fetch -q origin main
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "Not on GitHub's main: only merged code is deployed." >&2; exit 1; }
-region=eu-west-3; tag=$(git rev-parse --short=12 HEAD)
+region=eu-north-1; export AWS_REGION=$region; tag=$(git rev-parse --short=12 HEAD)
 account=$(aws sts get-caller-identity --query Account --output text)
+allowed=$(sed -nE 's/^account_id *= *"([0-9]{12})".*/\1/p' infra/terraform.tfvars)
+[ -n "$allowed" ] && [ "$account" = "$allowed" ] || { echo "Signed in to another AWS account than the one in infra/terraform.tfvars: nothing sent." >&2; exit 1; }
 registry="$account.dkr.ecr.$region.amazonaws.com"
 aws ecr get-login-password --region $region | docker login -u AWS --password-stdin "$registry" > /dev/null
 for image in api web; do
