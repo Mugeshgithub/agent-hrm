@@ -381,8 +381,16 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 
 ### 53. Private files behind one module: S3 on the server, a folder in development (PR #89, 2026-11-29)
 - **Chose:** [file_store.py](../file_store.py) for CVs, contracts, new-hire documents and the agreement. `HRM_S3_BUCKET` set: S3, encrypted, reached with the server's role, never a public link (the app checks, logs, then sends the bytes). A production server does not start without it. A deletion is saved with the change (`file_deletions`), so a file S3 cannot delete now is deleted by the daily job.
-- **Not chosen:** presigned links (they work for whoever holds them); the server's disk (lost with it); keys in `.env`; KMS ($1 a month per key); versioning (an erased CV would stay as an old version).
+- **Not chosen:** presigned links (they work for whoever holds them); the server's disk (lost with it); keys in `.env`; KMS ($1 a month per key). Versioning was left out at first; entry 54 turns it on.
 - **Why:** AWS runs the app on a machine that can be replaced. Found on the way: CVs were written readable by every account on the machine, now 0600 like the rest.
-- **Cost:** a file deleted by mistake is gone. While S3 is down, files cannot be added or opened ("try again in a moment").
+- **Cost:** while S3 is down, files cannot be added or opened ("try again in a moment").
 - **Change it when:** files grow past 10 MB, or HR wants an undo.
 - **Measured:** each rule's test was seen failing with the rule removed (5 of 5); the calls checked against AWS's own description, not yet against a real bucket.
+
+### 54. One server on AWS, in Docker, described in Terraform (PR #90, 2026-11-29)
+- **Chose:** one t4g.small in Paris running the API, the web app, HTTPS (Caddy), the daily jobs and the law sync; RDS Postgres, one copy, private, 7 days of backups; S3 with version history, old versions gone by day 7: "deleted data leaves backups within 7 days" ([docs/aws.md](aws.md)). Secrets are read at start with the server's role ([deploy/start.py](../deploy/start.py)), never on the disk. No SSH.
+- **Not chosen:** a load balancer and a NAT gateway ($56 a month, over the budget); ECS; keys in files; deploys from GitHub (a deploy is run by hand, from merged main).
+- **Why:** €40 a month. Found on the way: the session cookie was not HTTPS-only, and replies and private link paths went to the server log: all three fixed for production.
+- **Cost:** a deploy or a broken server is downtime. An erased person could be restored from a backup for 7 days: after a restore, erase again.
+- **Change it when:** downtime is not acceptable (two copies and a load balancer), or 2 GB is too little.
+- **Measured:** app 170 MB, law sync 260-325 MB. The plan was tested without AWS; nothing has been created.

@@ -1,0 +1,51 @@
+# What runs on the server. deploy/hrm-deploy starts it with the settings in /etc/hrm.env (no secret in there).
+name: hrm
+x-api: &api
+  image: ${HRM_REGISTRY}/hrm-api:${HRM_TAG}
+  environment: &api-env
+    HRM_ENV: production
+    HRM_APP_URL: https://${HRM_DOMAIN}
+    HRM_S3_BUCKET: ${HRM_S3_BUCKET}
+    HRM_SECRET_ID: ${HRM_SECRET_ID}
+    HRM_DB_PARAMETER: ${HRM_DB_PARAMETER}
+    AWS_DEFAULT_REGION: ${HRM_REGION}
+  volumes: ["/srv/hrm/cache:/cache"]
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: &logs
+    driver: local                          # on the server only, 30 MB at most; never sent anywhere
+    options: {max-size: 10m, max-file: "3"}
+services:
+  api:
+    <<: *api
+    restart: unless-stopped
+    mem_limit: 900m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+  job:                                     # the daily jobs and the law sync: `docker compose run --rm job python ...` (deploy/hrm-*.timer)
+    <<: *api
+    profiles: [job]
+    mem_limit: 900m
+  web:
+    image: ${HRM_REGISTRY}/hrm-web:${HRM_TAG}
+    restart: unless-stopped
+    mem_limit: 300m
+    read_only: true
+    tmpfs: [/tmp, /web/.next/cache]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logs
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    mem_limit: 150m
+    ports: ["80:80", "443:443"]
+    environment: {HRM_DOMAIN: "${HRM_DOMAIN}"}
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "/srv/hrm/caddy:/data"]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logs

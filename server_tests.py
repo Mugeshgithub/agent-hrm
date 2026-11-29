@@ -1802,6 +1802,64 @@ def a_production_server_refuses_to_start_with_the_demo_picker_or_without_a_secre
     assert fine.returncode == 0, fine.stderr[-500:]
 
 
+@test
+def in_production_the_session_cookie_is_https_only_and_the_log_holds_nothing_of_a_conversation():
+    code = ("import server, candidate_assistant, server_log, sys; "
+            "o = [m.kwargs['https_only'] for m in server.app.user_middleware if 'https_only' in m.kwargs]; "
+            "server_log.say('a private reply'); candidate_assistant.print('a private reply'); sys.stdout.write('cookie ' + str(o))")
+    def run(**env):
+        settings = {**os.environ, "HRM_DEMO_LOGIN": "", "HRM_SESSION_SECRET": "x" * 32, "HRM_S3_BUCKET": "b", "ANTHROPIC_API_KEY": "k", "OPENAI_API_KEY": "k", **env}
+        done = subprocess.run([sys.executable, "-c", code], env=settings, capture_output=True, text=True,
+                              cwd=os.path.dirname(os.path.abspath(__file__)), timeout=120)
+        assert done.returncode == 0, done.stderr[-500:]
+        return done.stdout
+    live = run(HRM_ENV="production")
+    assert "cookie [True]" in live and "private reply" not in live, live
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent.py"), encoding="utf-8") as f:       # agent.py needs packages CI's job does not have
+        assert "from server_log import say as print" in f.read()
+    local = run(HRM_ENV="development")
+    assert "cookie [False]" in local and "a private reply" in local, local
+
+
+@test
+def the_health_check_says_the_app_and_its_database_answer_and_nothing_else():
+    r = TestClient(server.app).get("/api/health")
+    assert r.status_code == 200 and r.json() == {"ok": True}
+
+
+@test
+def the_server_reads_its_secrets_when_it_starts_and_never_says_one():
+    spec = importlib.util.spec_from_file_location("start", os.path.join(os.path.dirname(os.path.abspath(__file__)), "deploy", "start.py"))
+    start = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(start)
+
+    class Aws:
+        def __init__(self, secret):
+            self.secret = secret
+
+        def get_secret_value(self, SecretId):
+            assert SecretId == "hrm/app"
+            return {"SecretString": self.secret}
+
+        def get_parameter(self, Name, WithDecryption):
+            assert Name == "/hrm/database-url" and WithDecryption
+            return {"Parameter": {"Value": "postgresql://db"}}
+
+    def load(secret):
+        env = {"HRM_SECRET_ID": "hrm/app", "HRM_DB_PARAMETER": "/hrm/database-url", "HRM_ENV": "production"}
+        start.load(env, lambda name: Aws(secret))
+        return env
+    env = load(json.dumps({"ANTHROPIC_API_KEY": "sk-1", "LANGFUSE_PUBLIC_KEY": ""}))
+    assert env["ANTHROPIC_API_KEY"] == "sk-1" and env["DATABASE_URL"] == env["LABOUR_DB_URL"] == "postgresql://db" and "LANGFUSE_PUBLIC_KEY" not in env
+    for secret, said in [("not json sk-secret", "not a JSON object"), (json.dumps(["sk-secret"]), "not a JSON object"),
+                         (json.dumps({"HRM_ENV": "sk-secret"}), "HRM_ENV"), (json.dumps({"HRM_DEMO_LOGIN": "sk-secret"}), "HRM_DEMO_LOGIN")]:
+        try:
+            load(secret)
+            assert False, said
+        except SystemExit as ex:                                        # the name that is wrong, never a value; the secret cannot switch the safety rules off
+            assert said in str(ex) and "sk-secret" not in str(ex)
+
+
 if __name__ == "__main__":
     failed = 0
     for t in TESTS:

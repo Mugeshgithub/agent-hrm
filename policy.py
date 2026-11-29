@@ -13,7 +13,7 @@ import policy_store
 load_dotenv()
 client = OpenAI()
 
-CACHE_FILE = "policy_embeddings.json"   # so we only pay to embed each section once
+CACHE_FILE = os.path.join(os.getenv("HRM_CACHE_DIR", ""), "policy_embeddings.json")      # so we only pay to embed each section once; HRM_CACHE_DIR: a folder the server may write to
 EMBED_MODEL = "text-embedding-3-small"
 MIN_SCORE = 0.30   # below this, a section is "not related"; tune it with the test below
 

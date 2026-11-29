@@ -20,6 +20,7 @@ from db import init_db
 import conversations
 from conversations import Conversation, fresh_usage
 from memory import save_message, build_context, load_recent
+from server_log import say as print       # nothing of a conversation in a production server's log
 from notifications import notify_decision, notify_ticket_reply, show_unread
 from policy import search_policy, embed as embed_texts
 import application_summary
