@@ -28,7 +28,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      - run: pip install "psycopg[binary]==3.3.6" psycopg_pool==3.2.6
+      - run: pip install "psycopg[binary]==3.3.6" psycopg_pool==3.2.6 boto3==1.38.44      # boto3: the S3 calls are checked against AWS's own description, no network
       - run: python unit_tests.py
       - run: python payslips_tests.py
       - run: python employees_tests.py

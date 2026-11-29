@@ -7,12 +7,12 @@
 #   - Every look at someone else is logged (hr_views), and HR sees the log on the HR access page, with the payslip looks. Reading a document
 #     is also logged on the document itself (via "assistant"), so the person sees who read theirs, as when HR opens it.
 #   - The person is named by the model (a name or an employee number); the HR person's id always comes from the login.
-import os
 import re
 
 import db
 import documents
 import employee_files
+import file_store
 import onboarding
 from tools import get_employee
 
@@ -77,10 +77,9 @@ def read_document(hr_id, name, document_id):
     if not rows:
         return {"error": f"{emp['name']} has no document with that number. Use get_employee_documents for the list."}
     f = rows[0]
-    path = os.path.join(documents.files_dir(), f["text_name"] or "")
-    if f["text_status"] == "unreadable" or not f["text_name"] or not os.path.exists(path):
+    text = None if f["text_status"] == "unreadable" else file_store.text(f["text_name"])
+    if text is None:
         return {"error": f"The assistant cannot read the text of \"{f['title']}\". Say so, and suggest opening it from {emp['name']}'s page."}
-    text = open(path, encoding="utf-8").read()
     employee_files._log_view(f["id"], hr_id, "assistant")
     log(hr_id, emp["id"], f"document: {f['title']}", "assistant")
     return {"employee": emp["name"], "document": f["title"], "kind": employee_files.KINDS[f["kind"]], "filed_on": f["uploaded_at"][:10],

@@ -1110,7 +1110,7 @@ def a_candidate_applies_with_a_cv_gets_a_private_link_and_can_follow_and_withdra
     candidate = lucas.get(f"/api/recruitment/jobs/{job}").json()["candidates"][0]
     assert candidate["source"] == "careers page" and candidate["has_cv"] is True and "Nora Vidal" in [a["name"] for a in lucas.get("/api/needs-you").json()["new_applications"]]
     cv = lucas.get(f"/api/recruitment/candidates/{cid}/cv")
-    assert cv.status_code == 200 and cv.content == a_cv_pdf() and cv.headers["content-disposition"].startswith("attachment") and cv.headers["x-content-type-options"] == "nosniff"
+    assert cv.status_code == 200 and cv.content == a_cv_pdf() and cv.headers["content-disposition"].startswith("attachment") and cv.headers["x-content-type-options"] == "nosniff" and cv.headers["cache-control"] == "private, no-store"
     assert as_person("E001").get(f"/api/recruitment/candidates/{cid}/cv").status_code == 403 and as_person("C001").get(f"/api/recruitment/candidates/{cid}/cv").status_code == 404
     lucas.post(f"/api/recruitment/candidates/{cid}/move", json={"stage": "screening"})
     assert public.get(f"/api/careers/track/{token}").json()["stage_label"] == "Being reviewed"
@@ -1765,11 +1765,30 @@ def a_spoken_confirm_or_cancel_is_a_message_and_never_decides_a_card():
 
 
 @test
+def when_the_files_do_not_answer_the_person_is_told_to_try_again_and_nothing_about_the_storage():
+    def down(name):
+        raise server.file_store.FileStoreError("AccessDenied")
+    real, server.file_store.get = server.file_store.get, down
+    try:
+        conn = db.get_conn()
+        with conn:
+            fid = conn.execute("""INSERT INTO employee_files (emp_id, kind, title, original_name, media_type, size_bytes, sha256, file_name, text_name,
+                                  text_status, uploaded_by) VALUES ('E001', 'contract', 'C', 'c.pdf', 'application/pdf', 1, 'x', 'cv_0123456789abcdef.pdf', NULL,
+                                  'unreadable', 'H001')""").lastrowid
+        conn.close()
+        r = as_person("E001").get(f"/api/files/{fid}/file")
+        assert r.status_code == 503 and r.json() == {"detail": server.file_store.UNAVAILABLE} and "AccessDenied" not in r.text, r.text
+    finally:
+        server.file_store.get = real
+
+
+@test
 def a_production_server_refuses_to_start_with_the_demo_picker_or_without_a_secret():
     assert server.production_problems({"HRM_ENV": "development"}) == []
-    assert server.production_problems({"HRM_ENV": "production", "HRM_SESSION_SECRET": "x" * 32}) == []
-    assert ["HRM_DEMO_LOGIN" in p for p in server.production_problems({"HRM_ENV": "production", "HRM_SESSION_SECRET": "x", "HRM_DEMO_LOGIN": "1"})] == [True]
-    assert ["HRM_SESSION_SECRET" in p for p in server.production_problems({"HRM_ENV": "production"})] == [True]
+    assert server.production_problems({"HRM_ENV": "production", "HRM_SESSION_SECRET": "x" * 32, "HRM_S3_BUCKET": "b"}) == []
+    assert ["HRM_DEMO_LOGIN" in p for p in server.production_problems({"HRM_ENV": "production", "HRM_SESSION_SECRET": "x", "HRM_S3_BUCKET": "b", "HRM_DEMO_LOGIN": "1"})] == [True]
+    assert ["HRM_SESSION_SECRET" in p for p in server.production_problems({"HRM_ENV": "production", "HRM_S3_BUCKET": "b"})] == [True]
+    assert ["HRM_S3_BUCKET" in p for p in server.production_problems({"HRM_ENV": "production", "HRM_SESSION_SECRET": "x"})] == [True]
 
     def start(**env):
         settings = {**os.environ, "HRM_DEMO_LOGIN": "", "HRM_SESSION_SECRET": "", **env}
@@ -1779,7 +1798,7 @@ def a_production_server_refuses_to_start_with_the_demo_picker_or_without_a_secre
     assert demo.returncode != 0 and "Refusing to start with HRM_ENV=production" in demo.stderr and "HRM_DEMO_LOGIN" in demo.stderr, demo.stderr[-500:]
     no_secret = start(HRM_ENV="production")
     assert no_secret.returncode != 0 and "HRM_SESSION_SECRET is not set" in no_secret.stderr, no_secret.stderr[-500:]
-    fine = start(HRM_ENV="production", HRM_SESSION_SECRET="x" * 32)
+    fine = start(HRM_ENV="production", HRM_SESSION_SECRET="x" * 32, HRM_S3_BUCKET="b")
     assert fine.returncode == 0, fine.stderr[-500:]
 
 

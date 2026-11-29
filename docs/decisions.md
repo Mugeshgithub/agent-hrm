@@ -378,3 +378,11 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Cost:** a wrong sentence worded some other way stays, with the app's line under it. After a red night the full suite runs again the next night ($1-2).
 - **Change it when:** the app's lines are wanted for rejections or cancellations too.
 - **Measured:** after an approval 5/10 before, 10/10 now; on the card 10/10.
+
+### 53. Private files behind one module: S3 on the server, a folder in development (PR #89, 2026-11-29)
+- **Chose:** [file_store.py](../file_store.py) for CVs, contracts, new-hire documents and the agreement. `HRM_S3_BUCKET` set: S3, encrypted, reached with the server's role, never a public link (the app checks, logs, then sends the bytes). A production server does not start without it. A deletion is saved with the change (`file_deletions`), so a file S3 cannot delete now is deleted by the daily job.
+- **Not chosen:** presigned links (they work for whoever holds them); the server's disk (lost with it); keys in `.env`; KMS ($1 a month per key); versioning (an erased CV would stay as an old version).
+- **Why:** AWS runs the app on a machine that can be replaced. Found on the way: CVs were written readable by every account on the machine, now 0600 like the rest.
+- **Cost:** a file deleted by mistake is gone. While S3 is down, files cannot be added or opened ("try again in a moment").
+- **Change it when:** files grow past 10 MB, or HR wants an undo.
+- **Measured:** each rule's test was seen failing with the rule removed (5 of 5); the calls checked against AWS's own description, not yet against a real bucket.

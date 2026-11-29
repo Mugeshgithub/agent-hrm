@@ -10,6 +10,7 @@ import sys
 
 import db
 import careers
+import file_store
 import interviews
 import job_locks
 import jobs
@@ -24,6 +25,8 @@ if __name__ == "__main__":
             sys.exit(0)
         done = careers.run_retention()
         reminders = interviews.run_reminders()
+        files = file_store.sweep()                  # files whose row is gone and that could not be deleted at once (file_store.py)
     print(f"{done['on']}: erased {done['erased']} candidate(s)" + "".join(f", {n} by '{rule}'" for rule, n in done["by_rule"].items()))
     print(f"interview reminders prepared: {reminders}")
+    print(f"files deleted: {files['deleted']}, still waiting: {files['waiting']}")
     sys.exit(0)

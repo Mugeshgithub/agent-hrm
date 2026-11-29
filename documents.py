@@ -7,8 +7,8 @@
 #      the mod-97 check, the social security number's 2-digit key is right.
 #   4. The person is shown what was read and confirms it. Anything unreadable or failing a check means
 #      "please send it again", and the file is not kept.
-# Files live outside the database and outside git (HRM_FILES_DIR, default ./private_files, which is ignored by
-# git), under random names. Only the person and HR can open one, every opening is logged, and a cancelled hire's
+# Files live outside the database and outside git (file_store.py: an S3 bucket, or a private folder in development),
+# under random names. Only the person and HR can open one, every opening is logged, and a cancelled hire's
 # files are deleted. Claude is never asked whether a document is real: it can only point out something that
 # looks off, and that goes to a human (HR) in the Needs you inbox.
 # This module has no third-party import at load time (the Claude call imports its library when it runs), so the
@@ -23,6 +23,7 @@ import unicodedata
 from datetime import date
 
 import db
+import file_store
 import hr_queries
 import onboarding
 from tools import get_employee
@@ -43,8 +44,7 @@ IBAN_LENGTHS = {"FR": 27, "DE": 22, "BE": 16, "ES": 24, "IT": 27, "NL": 18, "LU"
 READER = None        # tests (and nothing else) put a fake reader here; None means "ask Claude"
 
 
-def files_dir():
-    return os.environ.get("HRM_FILES_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "private_files")
+files_dir = file_store.files_dir
 
 
 # ---------- 1. the file itself ----------
@@ -239,14 +239,6 @@ def _rows(sql, params=()):
     return rows
 
 
-def _delete_files(names):
-    for name in names:
-        try:
-            os.remove(os.path.join(files_dir(), name))
-        except FileNotFoundError:
-            pass
-
-
 def _retire(conn, doc_ids, status, now_sql="now_text()"):
     # the files of these documents stop existing; the row stays (status, when), without what was read
     names = []
@@ -254,6 +246,7 @@ def _retire(conn, doc_ids, status, now_sql="now_text()"):
         row = conn.execute("SELECT file_name FROM documents WHERE id = ?", (doc_id,)).fetchone()
         if row and row["file_name"]:
             names.append(row["file_name"])
+            file_store.forget(conn, row["file_name"])
         conn.execute(f"""UPDATE documents SET status = ?, file_name = NULL, fields_json = NULL, deleted_at = {now_sql}
                          WHERE id = ?""", (status, doc_id))
     return names
@@ -288,9 +281,13 @@ def submit(emp_id, step_key, data, original_name="", today=None):
     flagged = (read.get("looks_off_reason") or "Something on the document looks off.") if read.get("looks_off") else None
     name = re.sub(r"[^\w .()-]", "_", os.path.basename(original_name or ""))[:120]
     sha = hashlib.sha256(data).hexdigest()
-    conn = db.get_conn()
-    to_delete = []
+    stored = None
+    to_delete, conn = [], None
     try:
+        if not problems:                                 # kept before the transaction: the database never waits for the storage
+            stored = secrets.token_hex(16) + EXTENSIONS[file_type]
+            file_store.put(stored, data, FILE_TYPES[file_type])
+        conn = db.get_conn()
         with conn:
             earlier = [r["id"] for r in conn.execute(
                 "SELECT id FROM documents WHERE step_id = ? AND status = 'read'", (step["id"],)).fetchall()]
@@ -304,11 +301,6 @@ def submit(emp_id, step_key, data, original_name="", today=None):
                                        json.dumps(problems))).lastrowid
                 _log(conn, emp_id, emp_id, spec["label"], None, "rejected: send again", "; ".join(problems))
             else:
-                os.makedirs(files_dir(), mode=0o700, exist_ok=True)
-                stored = secrets.token_hex(16) + EXTENSIONS[file_type]
-                path = os.path.join(files_dir(), stored)
-                with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
-                    f.write(data)
                 fields = {label: value for label, value in shown}
                 doc_id = conn.execute("""INSERT INTO documents (emp_id, step_id, step_key, status, original_name, media_type,
                                          size_bytes, sha256, file_name, fields_json, flagged_reason)
@@ -317,9 +309,14 @@ def submit(emp_id, step_key, data, original_name="", today=None):
                                        json.dumps(fields, ensure_ascii=False), flagged)).lastrowid
                 _log(conn, emp_id, emp_id, spec["label"], None, "received, waiting for confirmation",
                      "Checks passed" + ("; flagged for HR to look at" if flagged else ""))
+    except Exception:
+        if stored:
+            file_store.discard(stored)                   # no row, so no file left behind
+        raise
     finally:
-        conn.close()
-    _delete_files(to_delete)
+        if conn:
+            conn.close()
+    file_store.sweep(to_delete)
     if problems:
         return {"accepted": False, "problems": problems, "document_id": doc_id}
     return {"accepted": True, "document_id": doc_id, "read": [{"label": l, "value": v} for l, v in shown],
@@ -356,7 +353,7 @@ def confirm(emp_id, doc_id):
         return {"error": str(e)}
     finally:
         conn.close()
-    _delete_files(to_delete)
+    file_store.sweep(to_delete)
     return {"success": True}
 
 
@@ -373,7 +370,7 @@ def decline(emp_id, doc_id):
                  "not confirmed: send again", "The new hire said what was read is not right")
     finally:
         conn.close()
-    _delete_files(names)
+    file_store.sweep(names)
     return {"success": True}
 
 
@@ -423,22 +420,22 @@ def _can_open(viewer_id, doc):
 
 
 def open_file(viewer_id, doc_id):
-    """The file's path, type and name, for the person or for HR only. Every opening is logged."""
+    """The file's bytes, type and name, for the person or for HR only. Every opening is logged."""
     rows = _rows("SELECT * FROM documents WHERE id = ?", (doc_id,))
     doc = rows[0] if rows else None
     if doc is None or not _can_open(viewer_id, doc):
         return {"error": "No such document."}                     # the same answer for "not yours" and "doesn't exist"
     if not doc["file_name"] or doc["status"] not in ("read", "confirmed"):
         return {"error": "That file no longer exists."}
-    path = os.path.join(files_dir(), doc["file_name"])
-    if not os.path.exists(path):
+    data = file_store.get(doc["file_name"])
+    if data is None:
         return {"error": "That file no longer exists."}
     conn = db.get_conn()
     with conn:
         conn.execute("INSERT INTO document_views (document_id, viewer_id) VALUES (?, ?)", (doc_id, viewer_id))
     conn.close()
     ext = EXTENSIONS[next(k for k, v in FILE_TYPES.items() if v == doc["media_type"])]
-    return {"path": path, "media_type": doc["media_type"], "filename": f"{DOCUMENT_STEPS[doc['step_key']]['label'].replace(' ', '-')}{ext}"}
+    return {"data": data, "media_type": doc["media_type"], "filename": f"{DOCUMENT_STEPS[doc['step_key']]['label'].replace(' ', '-')}{ext}"}
 
 
 def hr_documents(hr_id, emp_id):
@@ -500,4 +497,4 @@ def delete_for_person(conn, emp_id):
 
 
 def remove_files(names):
-    _delete_files(names)
+    file_store.sweep(names)

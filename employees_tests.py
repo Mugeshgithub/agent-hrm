@@ -30,6 +30,7 @@ import collective_agreement
 import contracts
 import documents
 import employee_files
+import file_store
 import interviews
 import jobs
 import untrusted
@@ -625,7 +626,7 @@ def only_the_person_and_hr_open_a_file_and_every_opening_is_logged():
         assert documents.open_file(who, doc) == {"error": "No such document."}, who             # and "not yours" sounds like "missing"
     assert documents.open_file("H001", 9999) == {"error": "No such document."}
     mine, hr = documents.open_file(emp_id, doc), documents.open_file("H001", doc)
-    assert open(hr["path"], "rb").read() == FILE and hr["media_type"] == "application/pdf" and mine["path"] == hr["path"]
+    assert hr["data"] == FILE and hr["media_type"] == "application/pdf" and mine["data"] == hr["data"]
     assert hr["filename"] == "identity-document.pdf"
     listing = documents.hr_documents("H001", emp_id)
     assert [v["viewer_name"] for v in listing[0]["views"]] == ["Narmadha", "Anu"]                # newest first
@@ -1096,7 +1097,7 @@ def a_person_sees_only_their_own_documents_and_who_opened_them_and_hr_sees_anyon
         assert employee_files.open_file(who, emma) == {"error": "No such document."}, who
     assert employee_files.open_file("H001", 9999) == {"error": "No such document."}           # the same answer as for a missing one
     mine, hr = employee_files.open_file("E001", emma), employee_files.open_file("H001", emma)
-    assert mine["path"] == hr["path"] and open(hr["path"], "rb").read().startswith(b"%PDF") and mine["filename"] == "employment-contract-of-emma.pdf"
+    assert mine["data"] == hr["data"] and hr["data"].startswith(b"%PDF") and mine["filename"] == "employment-contract-of-emma.pdf"
     employee_files.open_file("H001", hugo)
     views = employee_files.own_list("E001")[1]["views"]
     assert [(v["viewer_name"], v["via"]) for v in views] == [("Narmadha", "app"), ("Emma", "app")]                              # the owner sees who looked
@@ -1106,7 +1107,7 @@ def a_person_sees_only_their_own_documents_and_who_opened_them_and_hr_sees_anyon
     with conn:
         conn.execute("UPDATE profiles SET end_date = ? WHERE emp_id = 'E002'", (in_days(-1),))       # Hugo has left: he can't open anything
     conn.close()
-    assert employee_files.open_file("E002", hugo) == {"error": "No such document."} and employee_files.open_file("H001", hugo)["path"]
+    assert employee_files.open_file("E002", hugo) == {"error": "No such document."} and employee_files.open_file("H001", hugo)["data"]
 
 
 @test
@@ -1480,7 +1481,7 @@ def everyone_who_works_here_opens_the_file_and_nobody_else_does():
     collective_agreement.add("H001", AGREEMENT_NAME, AGREEMENT.encode("utf-8"))
     for who in ("E001", "M001", "C001", "H001"):
         opened = collective_agreement.open_file(who)
-        assert opened["filename"] == "convention-collective-test.txt" and opened["media_type"] == "text/plain" and open(opened["path"], "rb").read() == AGREEMENT.encode("utf-8"), who
+        assert opened["filename"] == "convention-collective-test.txt" and opened["media_type"] == "text/plain" and opened["data"] == AGREEMENT.encode("utf-8"), who
     assert "no collective agreement" in collective_agreement.open_file("nobody")["error"]
     conn = db.get_conn()
     with conn:
@@ -1975,8 +1976,8 @@ def only_hr_and_the_hiring_manager_open_a_cv_and_each_opening_is_logged():
     jobs.add_candidate("H001", job, {"name": "Théo Marchand", "email": "theo@example.com"})                 # added by hand: no CV
     first, manual = application_id(job, 0), application_id(job, 1)
     opened = careers.open_cv("M001", first)
-    assert opened["filename"] == f"cv-{first}.pdf" and open(opened["path"], "rb").read() == a_cv()
-    assert careers.open_cv("H001", first)["path"] == opened["path"]
+    assert opened["filename"] == f"cv-{first}.pdf" and opened["data"] == a_cv()
+    assert careers.open_cv("H001", first)["data"] == opened["data"]
     for who in ("C001", "E001", "E002"):
         assert careers.open_cv(who, first) == {"error": "No such candidate."}, who
     assert careers.open_cv("H001", manual) == {"error": "This candidate has no CV."} and careers.open_cv("H001", 999) == {"error": "No such candidate."}
@@ -2837,6 +2838,193 @@ def an_hr_look_at_a_person_page_is_logged_once_and_your_own_is_not_logged():
     hr_lookup.log("H001", "E002", "leave", "assistant")                                     # every chat look counts
     assert hr_views() == [("H001", "E002", "person page: balances", "app"), ("H001", "E002", "leave", "assistant"),
                           ("H001", "E002", "leave", "assistant")], hr_views()
+
+
+# ---------- where the files are (file_store.py): the folder here, an S3 bucket on the server ----------
+
+class AwsError(Exception):
+    def __init__(self, code):
+        super().__init__(f"secret detail about {code}")
+        self.response = {"Error": {"Code": code}}
+
+
+class FakeS3:
+    """An S3 client that keeps the objects in memory. `down`: the calls that fail, with AWS's error code."""
+    def __init__(self):
+        self.objects, self.down, self.calls = {}, {}, []
+
+    def _called(self, name, **given):
+        self.calls.append((name, given))
+        if name in self.down:
+            raise AwsError(self.down[name])
+
+    def put_object(self, **given):
+        self._called("put", **given)
+        if given["Key"] in self.objects:
+            raise AwsError("PreconditionFailed")
+        self.objects[given["Key"]] = given["Body"]
+
+    def get_object(self, **given):
+        self._called("get", **given)
+        if given["Key"] not in self.objects:
+            raise AwsError("NoSuchKey")
+        return {"Body": io.BytesIO(self.objects[given["Key"]])}
+
+    def delete_object(self, **given):
+        self._called("delete", **given)
+        self.objects.pop(given["Key"], None)
+
+
+@contextlib.contextmanager
+def s3():
+    fake = FakeS3()
+    os.environ["HRM_S3_BUCKET"], file_store.CLIENT = "test-bucket", fake
+    try:
+        yield fake
+    finally:
+        os.environ.pop("HRM_S3_BUCKET")
+        file_store.CLIENT = None
+
+
+def waiting_deletions():
+    conn = db.get_conn()
+    rows = [dict(r) for r in conn.execute("SELECT * FROM file_deletions ORDER BY file_name").fetchall()]
+    conn.close()
+    return rows
+
+
+@test
+def with_a_bucket_every_kind_of_file_is_kept_opened_and_deleted_there_and_nothing_touches_the_disk():
+    job = an_open_job()
+    clear_files()
+    with s3() as fake:
+        token = apply_to(job)                                                                                  # a CV
+        assert careers.open_cv("H001", application_id(job))["data"] == a_cv()
+        emma = employee_files.add("H001", "E001", "contract", "Contract", FILE, text="Durée : 35 heures")["file_id"]      # a contract and its text
+        assert employee_files.open_file("E001", emma)["data"] == FILE and "35 heures" in employee_files.tool_read("E001", emma)["text"]
+        emp_id = hire()
+        assert send(emp_id, "id", GOOD_ID)["accepted"]                                                         # a new hire's document
+        assert len(fake.objects) == 4 and all(re.fullmatch(r"files/(cv_)?[0-9a-f]{32}\.(pdf|txt)", k) for k in fake.objects), fake.objects.keys()
+        puts = [given for name, given in fake.calls if name == "put"]
+        assert all(p["Bucket"] == "test-bucket" and p["ServerSideEncryption"] == "AES256" and p["IfNoneMatch"] == "*" and "ACL" not in p for p in puts)
+        assert careers.withdraw(token) == {"erased": True} and employee_files.delete("H001", emma, "Filed twice")["success"]
+        assert len(fake.objects) == 1 and waiting_deletions() == []
+    assert stored_files() == []
+
+
+@test
+def a_file_s3_cannot_delete_now_waits_and_the_daily_job_deletes_it_and_the_erasure_still_stands():
+    job = an_open_job()
+    with s3() as fake:
+        token = apply_to(job)
+        fake.down["delete"] = "SlowDown"
+        assert careers.withdraw(token) == {"erased": True}                                                     # the person is told the truth: erased from the app
+        waiting = waiting_deletions()
+        assert len(fake.objects) == 1 and [(w["attempts"], w["last_error"]) for w in waiting] == [(1, "SlowDown")]
+        assert "error" in careers.open_cv("H001", 1)                                                           # nobody can open it meanwhile
+        assert file_store.sweep() == {"deleted": 0, "waiting": 1} and waiting_deletions()[0]["attempts"] == 2
+        fake.down.clear()
+        careers.run_retention()                                                                                # what the daily job runs
+        assert fake.objects == {} and waiting_deletions() == []
+
+
+@test
+def when_s3_does_not_answer_nothing_is_half_saved_and_a_missing_file_is_not_an_outage():
+    job = an_open_job()
+    with s3() as fake:
+        fake.down["put"] = "InternalError"
+        for act in (lambda: apply_to(job), lambda: employee_files.add("H001", "E001", "contract", "Contract", FILE, text="x")):
+            try:
+                act()
+                assert False, "expected a FileStoreError"
+            except file_store.FileStoreError as ex:
+                assert str(ex) == "InternalError"                                                              # AWS's code, never its text
+        assert jobs.pipeline("H001", job)["candidates"] == [] and employee_files.hr_list("H001", "E001") == [] and waiting_deletions() == []
+        fake.down.clear()
+        apply_to(job)
+        fake.objects.clear()
+        assert careers.open_cv("H001", application_id(job)) == {"error": "The CV file is missing."}
+        for code in ("AccessDenied", "RequestTimeout"):                                                        # "cannot say" is never "missing"
+            fake.down["get"] = code
+            try:
+                careers.open_cv("H001", application_id(job))
+                assert False, "expected a FileStoreError"
+            except file_store.FileStoreError as ex:
+                assert str(ex) == code
+
+
+@test
+def a_file_whose_row_cannot_be_saved_is_deleted_in_the_folder_and_in_the_bucket():
+    job = an_open_job()
+    clear_files()
+    real, careers._hash = careers._hash, lambda token: 1 / 0
+    try:
+        for storage in (contextlib.nullcontext(), s3()):
+            with storage as fake:
+                try:
+                    apply_to(job)
+                    assert False, "expected the error"
+                except ZeroDivisionError:
+                    pass
+                assert (fake.objects if fake else stored_files()) in ({}, []) and waiting_deletions() == []
+    finally:
+        careers._hash = real
+
+
+@test
+def stored_names_are_the_apps_own_and_a_production_server_needs_a_bucket():
+    for bad in ("../.env", "/etc/passwd", "a/b.pdf", "x.pdf\n", ".env", "cv_1.pdf"):
+        try:
+            file_store.get(bad)
+            assert False, bad
+        except ValueError:
+            pass
+    assert file_store.get(None) is None and file_store.get("") is None
+    file_store.put("cv_0123456789abcdef.pdf", b"x")
+    assert os.stat(os.path.join(file_store.files_dir(), "cv_0123456789abcdef.pdf")).st_mode & 0o777 == 0o600    # CVs too, only the app's account reads them
+    try:
+        file_store.put("cv_0123456789abcdef.pdf", b"y")
+        assert False, "a file is never written over"
+    except FileExistsError:
+        file_store.discard("cv_0123456789abcdef.pdf")
+    os.environ["HRM_ENV"] = "production"
+    try:                                                                                                       # the daily jobs too: never "already deleted" because the bucket's name is missing
+        conn = db.get_conn()
+        with conn:
+            file_store.forget(conn, "cv_0123456789abcdef.pdf")
+        conn.close()
+        assert file_store.sweep() == {"deleted": 0, "waiting": 1} and waiting_deletions()[0]["last_error"] == "NoBucket"
+        try:
+            file_store.get("cv_0123456789abcdef.pdf")
+            assert False, "expected a FileStoreError"
+        except file_store.FileStoreError:
+            pass
+    finally:
+        os.environ.pop("HRM_ENV")
+    assert file_store.sweep() == {"deleted": 1, "waiting": 0}
+
+
+@test
+def the_calls_are_the_ones_aws_accepts():
+    # botocore checks each call against AWS's own description of S3, without the network. Skipped where boto3 is not installed (it is in CI).
+    try:
+        import boto3
+        from botocore.stub import Stubber
+    except ImportError:
+        print("  (boto3 is not installed here: checked in CI)")
+        return
+    client = boto3.client("s3", region_name="eu-west-3", aws_access_key_id="test", aws_secret_access_key="test")
+    name, where = "cv_0123456789abcdef.pdf", {"Bucket": "test-bucket", "Key": "files/cv_0123456789abcdef.pdf"}
+    with s3(), Stubber(client) as stub:
+        file_store.CLIENT = client
+        stub.add_response("put_object", {}, {**where, "Body": b"x", "ContentType": "application/pdf", "ServerSideEncryption": "AES256", "IfNoneMatch": "*"})
+        stub.add_response("get_object", {"Body": io.BytesIO(b"x")}, where)
+        stub.add_client_error("get_object", "NoSuchKey", http_status_code=404)
+        stub.add_response("delete_object", {}, where)
+        file_store.put(name, b"x", "application/pdf")
+        assert file_store.get(name) == b"x" and file_store.get(name) is None
+        file_store.discard(name)
+        stub.assert_no_pending_responses()
 
 
 if __name__ == "__main__":

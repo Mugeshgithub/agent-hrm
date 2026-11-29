@@ -6,9 +6,9 @@
 #     so and then gives the policy or the law as a separately labelled part): it lists and reads only the
 #     signed-in person's own documents (the id of the person comes from the login, never from the model), and each
 #     time it reads one that is logged as a view "by the assistant". It can never name, list or read anyone else's.
-# Like the new-hire documents (documents.py): the file lives outside the database and outside git (HRM_FILES_DIR,
-# default ./private_files, ignored by git), under a random name, mode 0600. When a file is added, Claude transcribes
-# it once into plain text, kept next to the file in that same private folder (not in the database), so the assistant
+# Like the new-hire documents (documents.py): the file lives outside the database and outside git (file_store.py: an
+# S3 bucket, or a private folder in development), under a random name. When a file is added, Claude transcribes
+# it once into plain text, kept next to the file in that same place (not in the database), so the assistant
 # can use the document as its source. Deleting a document deletes the file and its text; the database keeps only
 # who, what and why. No third-party import at load time: the transcription imports its library when it runs.
 import base64
@@ -19,6 +19,7 @@ import secrets
 
 import db
 import documents
+import file_store
 import hr_queries
 import onboarding
 from tools import get_employee
@@ -41,21 +42,6 @@ def _rows(sql, params=()):
     rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
     conn.close()
     return rows
-
-
-def _remove(*names):
-    for name in names:
-        if name:
-            try:
-                os.remove(os.path.join(documents.files_dir(), name))
-            except FileNotFoundError:
-                pass
-
-
-def _write(name, data):
-    os.makedirs(documents.files_dir(), mode=0o700, exist_ok=True)
-    with open(os.open(os.path.join(documents.files_dir(), name), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
-        f.write(data)
 
 
 # ---------- Claude transcribes the file once, when HR adds it ----------
@@ -111,12 +97,13 @@ def add(hr_id, emp_id, kind, title, data, original_name="", text=None):
         text, status = None, "unreadable"
     stem = secrets.token_hex(16)
     file_name, text_name = stem + documents.EXTENSIONS[file_type], (stem + ".txt") if text else None
-    _write(file_name, data)
-    if text_name:
-        _write(text_name, text.encode("utf-8"))
     name = re.sub(r"[^\w .()-]", "_", os.path.basename(original_name or ""))[:120]
-    conn = db.get_conn()
+    conn = None
     try:
+        file_store.put(file_name, data, documents.FILE_TYPES[file_type])
+        if text_name:
+            file_store.put(text_name, text.encode("utf-8"), "text/plain; charset=utf-8")
+        conn = db.get_conn()
         with conn:
             file_id = conn.execute("""INSERT INTO employee_files (emp_id, kind, title, original_name, media_type, size_bytes, sha256,
                                       file_name, text_name, text_status, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -124,15 +111,16 @@ def add(hr_id, emp_id, kind, title, data, original_name="", text=None):
                                     hashlib.sha256(data).hexdigest(), file_name, text_name, status, hr_id)).lastrowid
             onboarding._log(conn, emp_id, hr_id, f"file: {title}", None, "added", f"Filed by HR as a {KINDS[kind].lower()}")
     except Exception:
-        _remove(file_name, text_name)
+        file_store.discard(file_name, text_name)
         raise
     finally:
-        conn.close()
+        if conn:
+            conn.close()
     return {"success": True, "file_id": file_id, "assistant": status}
 
 
 def delete(hr_id, file_id, reason):
-    """The file and its text are deleted from disk; the database keeps who deleted it and why."""
+    """The file and its text are deleted from storage; the database keeps who deleted it and why."""
     if not onboarding.is_hr(hr_id):
         return {"error": "Only HR can delete a document."}
     rows = _rows("SELECT * FROM employee_files WHERE id = ? AND deleted_at IS NULL", (file_id,))
@@ -147,9 +135,10 @@ def delete(hr_id, file_id, reason):
             conn.execute("""UPDATE employee_files SET file_name = NULL, text_name = NULL, deleted_at = now_text(), deleted_by = ?,
                             delete_reason = ? WHERE id = ?""", (hr_id, reason.strip(), file_id))
             onboarding._log(conn, f["emp_id"], hr_id, f"file: {f['title']}", "added", "deleted", reason.strip())
+            file_store.forget(conn, f["file_name"], f["text_name"])
     finally:
         conn.close()
-    _remove(f["file_name"], f["text_name"])
+    file_store.sweep([f["file_name"], f["text_name"]])
     return {"success": True}
 
 
@@ -185,20 +174,20 @@ def hr_list(hr_id, emp_id):
 
 
 def open_file(viewer_id, file_id):
-    """The file's path, type and name, for its owner or for HR. Everyone else gets the same answer as for a missing file.
+    """The file's bytes, type and name, for its owner or for HR. Everyone else gets the same answer as for a missing file.
     Every opening is logged."""
     rows = _rows("SELECT * FROM employee_files WHERE id = ? AND deleted_at IS NULL", (file_id,))
     f = rows[0] if rows else None
     viewer = get_employee(viewer_id)
     if f is None or viewer is None or not _active(viewer_id) or not (viewer["role"] == "hr" or viewer_id == f["emp_id"]):
         return {"error": "No such document."}
-    path = os.path.join(documents.files_dir(), f["file_name"] or "")
-    if not f["file_name"] or not os.path.exists(path):
+    data = file_store.get(f["file_name"])
+    if data is None:
         return {"error": "That file no longer exists."}
     _log_view(f["id"], viewer_id, "app")
     ext = documents.EXTENSIONS[next(k for k, v in documents.FILE_TYPES.items() if v == f["media_type"])]
     slug = re.sub(r"[^a-z0-9]+", "-", f["title"].lower()).strip("-") or "document"
-    return {"path": path, "media_type": f["media_type"], "filename": slug + ext}
+    return {"data": data, "media_type": f["media_type"], "filename": slug + ext}
 
 
 def _log_view(file_id, viewer_id, via):
@@ -227,10 +216,9 @@ def tool_read(emp_id, file_id):
     if not rows or not _active(emp_id):
         return {"error": "No such document."}
     f = rows[0]
-    path = os.path.join(documents.files_dir(), f["text_name"] or "")
-    if f["text_status"] == "unreadable" or not f["text_name"] or not os.path.exists(path):
+    text = None if f["text_status"] == "unreadable" else file_store.text(f["text_name"])
+    if text is None:
         return {"error": f"The assistant cannot read the text of \"{f['title']}\". Say so, and suggest opening it from My documents."}
-    text = open(path, encoding="utf-8").read()
     cut = len(text) > TEXT_LIMIT
     _log_view(f["id"], emp_id, "assistant")
     return {"document": f["title"], "kind": KINDS[f["kind"]], "filed_on": f["uploaded_at"][:10], "text": text[:TEXT_LIMIT],
