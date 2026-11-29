@@ -219,16 +219,17 @@ def a_contract_approved_and_rejected_at_once_gets_one_decision():
 
 @test
 def messages_at_once_claim_the_daily_cap_one_after_the_other():
+    noon = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)          # a fixed time: the test once ran across midnight UTC
     for _ in range(ROUNDS):
         fresh()
-        got = race(*[lambda: conversations.claim_spend("default", "E001", 0.20)] * 15)
-        assert len([g for g in got if g]) == 4 and abs(conversations.spent_today("default", "E001") - 0.20) < 1e-9, got     # 4 x 0.05
+        got = race(*[lambda: conversations.claim_spend("default", "E001", 0.20, noon)] * 15)
+        assert len([g for g in got if g]) == 4 and abs(conversations.spent_today("default", "E001", noon) - 0.20) < 1e-9, got     # 4 x 0.05
         day = next(g for g in got if g)
         race(*[lambda: conversations.settle_spend("default", "E001", day, 0.01)] * 4)
-        assert abs(conversations.spent_today("default", "E001") - 0.04) < 1e-9                  # settled to what they cost
-        assert conversations.claim_spend("default", "E001", 0.20) and conversations.claim_spend("default", "E002", 0.20)
+        assert abs(conversations.spent_today("default", "E001", noon) - 0.04) < 1e-9                  # settled to what they cost
+        assert conversations.claim_spend("default", "E001", 0.20, noon) and conversations.claim_spend("default", "E002", 0.20, noon)
         change("UPDATE daily_spend SET dollars = 0.20 WHERE user_id = 'E001'")
-        assert conversations.claim_spend("default", "E001", 0.20) is None
+        assert conversations.claim_spend("default", "E001", 0.20, noon) is None
 
 
 @test
@@ -320,12 +321,12 @@ def empty_database(name):
     mine = db.SCHEMA
     db.close_pools()
     try:
-        db.SCHEMA = f"t_{name}_{os.getpid()}"
+        db.SCHEMA = os.environ["HRM_LAW_SCHEMA"] = f"t_{name}_{os.getpid()}"
         testdb.drop(db.SCHEMA)
         yield
     finally:
         testdb.drop(db.SCHEMA)
-        db.SCHEMA = mine
+        db.SCHEMA = os.environ["HRM_LAW_SCHEMA"] = mine
 
 
 def folder(**files):
@@ -388,6 +389,76 @@ def a_changed_migration_a_gap_and_an_older_app_are_refused():
         assert "is named" in refused(folder(_2_bad="SELECT 1;"))
 
 
+# ---------- the labour code's tables (migrations/0002) ----------
+
+def shape(table):
+    """The columns and indexes of a table, whatever its name, to compare two tables that must be alike."""
+    with db.raw_connection() as conn:
+        columns = conn.execute("""SELECT column_name, udt_name, is_nullable, coalesce(column_default, ''), coalesce(generation_expression, '')
+                                  FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = %s ORDER BY ordinal_position""", (table,)).fetchall()
+        indexes = conn.execute("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = %s", (table,)).fetchall()
+        size = conn.execute("SELECT atttypmod FROM pg_attribute WHERE attrelid = to_regclass(%s) AND attname = 'embedding'", (table,)).fetchone()
+    return columns, sorted(i[0].replace(f"{db.schema()}.", "").replace(table, "T") for i in indexes), size
+
+
+def store_schema():
+    # labour_code/store.py's table text, without importing it (it needs the OpenAI library and a key)
+    import ast
+    tree = ast.parse(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "labour_code", "store.py"), encoding="utf-8").read())
+    space = {}
+    exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "schema"], []), "store", "exec"), space)
+    return space["schema"]
+
+
+def law_sql(sql, params=()):
+    with db.raw_connection() as conn:
+        conn.execute(f'SET search_path = "{db.schema()}", public')
+        return conn.execute(sql, params).fetchall() if sql.lstrip().upper().startswith("SELECT") else conn.execute(sql, params).rowcount
+
+
+ARTICLE = """INSERT INTO chunks (chunk_id, num, text, search_text, embedding) VALUES ('a', 'L3141-3', 'Le salarié a droit à un congé', 'x',
+             array_fill(0.1, ARRAY[1536])::vector)"""
+
+
+@test
+def an_empty_database_gets_the_labour_code_tables_the_sync_would_build():
+    with empty_database("law"):
+        assert migrate.run() == [name for _, name, _ in migrate.files()]
+        law_sql(store_schema()("chunks_next"))                                                # what the sync builds beside it
+        assert shape("chunks") == shape("chunks_next") and len(shape("chunks")[0]) == 13 and len(shape("chunks")[1]) == 4, shape("chunks")
+        assert law_sql("SELECT count(*) FROM law_sync_runs") == law_sql("SELECT count(*) FROM law_sync_cache") == [(0,)]
+        law_sql(ARTICLE)
+        assert law_sql("SELECT num FROM chunks WHERE tsv @@ to_tsquery('french', 'congés') ORDER BY embedding <=> array_fill(0.2, ARRAY[1536])::vector") == [("L3141-3",)]
+
+
+@test
+def a_database_the_sync_already_filled_keeps_its_articles_also_after_a_switch():
+    with empty_database("filled"):
+        with db.raw_connection() as conn:
+            conn.execute(f'CREATE SCHEMA "{db.schema()}"')
+        law_sql("CREATE EXTENSION IF NOT EXISTS vector SCHEMA public")
+        law_sql(store_schema()("chunks"))                                                     # made before the migration existed
+        law_sql(ARTICLE)
+        assert "0002_labour_code.sql" in migrate.run() and law_sql("SELECT num FROM chunks") == [("L3141-3",)]
+        law_sql("ALTER TABLE chunks RENAME TO chunks_prev")                                    # a switch night: the indexes are renamed with it
+        for old in ("pkey", "embedding_idx", "tsv_idx", "num_idx"):
+            law_sql(f"ALTER INDEX chunks_{old} RENAME TO chunks_prev_{old}")
+        law_sql(store_schema()("chunks"))
+        assert migrate.run() == [] and shape("chunks") == shape("chunks_prev")
+
+
+@test
+def sync_writes_its_row_into_the_migrated_tables():
+    with empty_database("syncrow"):
+        migrate.run()
+        source = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "labour_code", "sync.py"), encoding="utf-8").read()
+        assert "CREATE TABLE" not in source                                                    # one place makes them
+        import re
+        wrote = re.search(r"INSERT INTO law_sync_runs\s*\(([^)]*)\)", source).group(1)
+        have = {c[0] for c in shape("law_sync_runs")[0]}
+        assert {c.strip() for c in wrote.split(",")} <= have, wrote
+
+
 # ---------- the database layer (db.py) ----------
 
 @test
@@ -433,7 +504,7 @@ def references_are_checked_now_and_every_text_column_compares_byte_by_byte():
     except db.IntegrityError:
         pass
     assert one("""SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() AND data_type = 'text'
-                  AND table_name != 'schema_migrations' AND collation_name IS DISTINCT FROM 'C'""") == 0          # dates are text until #83
+                  AND table_name NOT IN ('schema_migrations', 'chunks', 'law_sync_runs', 'law_sync_cache') AND collation_name IS DISTINCT FROM 'C'""") == 0          # dates are text until #83
     assert len(one("SELECT now_text()")) == 19 and abs((datetime.strptime(one("SELECT now_text()"), "%Y-%m-%d %H:%M:%S") - datetime.now(timezone.utc).replace(tzinfo=None)).total_seconds()) < 5
 
 

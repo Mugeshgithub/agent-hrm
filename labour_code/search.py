@@ -20,6 +20,11 @@ def connect():
     return psycopg.connect(DB_URL, row_factory=dict_row)
 
 
+def loaded(conn):
+    # a new database has the tables (migrations/0002) and no articles until the sync has run: a search there would "find" that the law says nothing
+    return conn.execute(f"SELECT 1 AS one FROM {TABLE} LIMIT 1").fetchone() is not None
+
+
 def as_of(conn):
     # the day the live table was last checked against Légifrance (sync.py), or None before the first sync
     if conn.execute("SELECT to_regclass('law_sync_runs') AS t").fetchone()["t"] is None:

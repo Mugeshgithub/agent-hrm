@@ -13,7 +13,7 @@ def use(name):
     """Every connection of this process, and of the processes it starts, goes to a new empty schema. Returns its name."""
     schema = f"t_{re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')}_{os.getpid()}"
     os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or DEFAULT
-    os.environ["HRM_DB_SCHEMA"] = schema
+    os.environ["HRM_DB_SCHEMA"] = os.environ["HRM_LAW_SCHEMA"] = schema
     os.environ.pop("HRM_ENV", None)
     db.SCHEMA = schema
     drop(schema)

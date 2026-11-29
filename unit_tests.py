@@ -2140,6 +2140,31 @@ def hr_view_rows():
 
 
 @test
+def an_empty_labour_code_is_said_to_be_unavailable_never_searched():
+    import demo_data
+    with contextlib.redirect_stdout(io.StringIO()):
+        demo_data.init_all(reset=True)
+        agent = load_agent()
+    searched = []
+    fake = types.ModuleType("labour_code.search")
+    fake.EmbeddingFailed, fake.as_of, fake.connect = type("E", (Exception,), {}), lambda conn: None, lambda: contextlib.nullcontext("conn")
+    fake.search_for_agent = lambda *args, **options: searched.append(args) or [{"num": "L3141-3", "text": "Le salarié..."}]
+    fake.keyword_search_for_agent = fake.search_for_agent
+    saved, saved_url = sys.modules.get("labour_code.search"), os.environ.get("LABOUR_DB_URL")
+    sys.modules["labour_code.search"], os.environ["LABOUR_DB_URL"] = fake, "postgresql://never-used"
+    try:
+        with agent.using(agent.Conversation("E001")):
+            fake.loaded = lambda conn: False                                       # a new database: the tables, no article yet
+            assert agent.run_tool("search_labour_code", {"question": "congés payés"}) == {"error": "The labour-law database isn't available right now."}
+            assert searched == []
+            fake.loaded = lambda conn: True
+            assert agent.run_tool("search_labour_code", {"question": "congés payés"})["articles"][0]["article"] == "L3141-3"
+    finally:
+        sys.modules.pop("labour_code.search") if saved is None else sys.modules.__setitem__("labour_code.search", saved)
+        os.environ.pop("LABOUR_DB_URL") if saved_url is None else os.environ.__setitem__("LABOUR_DB_URL", saved_url)
+
+
+@test
 def only_the_hr_role_is_given_the_hr_lookups_and_a_call_by_anyone_else_is_refused_in_code():
     import demo_data
     import roles

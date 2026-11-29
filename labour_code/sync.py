@@ -12,6 +12,7 @@
 # issue when LAW_SYNC_GITHUB_TOKEN and LAW_SYNC_GITHUB_REPO are set), never HR: HR only hears when the data is over a week old
 # (law_status.py).
 # The live table is search.TABLE: "chunks", or LABOUR_TABLE=... for a test copy. Plan: docs/plan-law-sync.md.
+# Its tables come from migrations/0002_labour_code.sql (python migrate.py; the server runs it when it starts).
 # .env: PISTE_CLIENT_ID, PISTE_CLIENT_SECRET, PISTE_ENV (sandbox | production); optional LAW_SYNC_GITHUB_TOKEN (fine-grained,
 # Issues read/write on this repository only) and LAW_SYNC_GITHUB_REPO (owner/name).
 import hashlib
@@ -45,28 +46,6 @@ SELF_CHECK_MISSES = (2, 0.05)    # hold above 2 misses or 5% of those checked, w
 HAIKU_IN, HAIKU_OUT, EMBED = 1.0, 5.0, 0.02      # dollars per million tokens
 CACHE_DAYS = 90
 LOCK = 4615                      # pg_try_advisory_lock key: one sync at a time
-TABLES = """
-CREATE TABLE IF NOT EXISTS law_sync_runs (
-    id              serial PRIMARY KEY,
-    ran_at          timestamptz NOT NULL DEFAULT now(),
-    live_table      text NOT NULL,
-    legifrance_date date,
-    env             text,
-    result          text NOT NULL,          -- applied | no change | review | held | failed
-    reason          text NOT NULL DEFAULT '',
-    articles        int,
-    added           int,
-    changed         int,
-    removed         int,
-    recall          jsonb,
-    cost_usd        numeric(10, 4) NOT NULL DEFAULT 0
-);
-ALTER TABLE law_sync_runs ADD COLUMN IF NOT EXISTS checks jsonb;         -- self-check and generated questions
-ALTER TABLE law_sync_runs ADD COLUMN IF NOT EXISTS costs jsonb;          -- tonight's cost, step by step
-ALTER TABLE law_sync_runs ADD COLUMN IF NOT EXISTS fingerprint text;     -- what a review night built: approve switches only that
--- the recall check's model answers: the same request at temperature 0 gets the same answer, so it is paid for once
-CREATE TABLE IF NOT EXISTS law_sync_cache (key text PRIMARY KEY, answer text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
-"""
 SENTENCE_END = re.compile(r"(?<=[.;:])\s+(?=[A-ZÀ-Ý«\"(]|\d+°|[IVX]+\.)")   # before a capital, "1°" or "II."; not inside "article L. 1225-4"
 QUESTION_PROMPT = (
     "You write test questions for a search engine over the French Code du travail. You get the text of one article. "
@@ -445,7 +424,6 @@ def start(search, today):
 
 def locked(conn, work):
     # one sync (or approval) at a time; any surprise is recorded as failed, with the live data unchanged
-    conn.execute(TABLES)
     conn.execute("DELETE FROM law_sync_cache WHERE created_at < now() - make_interval(days => %s)", (CACHE_DAYS,))
     conn.commit()
     if not conn.execute("SELECT pg_try_advisory_lock(%s) AS ok", (LOCK,)).fetchone()["ok"]:

@@ -13,7 +13,7 @@ BATCH = 100
 client = OpenAI()
 
 def schema(table="chunks"):
-    # the same columns and indexes for the live table and for a side table (load_api.py loads Légifrance into chunks_api)
+    # the same columns and indexes as migrations/0002_labour_code.sql (a test compares them), for the live table and for a side table (load_api.py loads Légifrance into chunks_api)
     return f"""
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE IF NOT EXISTS {table} (
