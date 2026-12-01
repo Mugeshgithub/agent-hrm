@@ -1,17 +1,17 @@
 "use client";
-// The emails the app would send. Nothing is sent from here: HR copies the email, sends it from their own
-// mailbox, and marks it as sent. A welcome link is removed from the saved email once it is marked as sent.
+// The emails prepared for people. HR reads one and presses Send (mailer.py; only where the app may send: can_send), or copies it, sends it
+// from their own mailbox and marks it as sent. A welcome or sign-in link is removed from the saved email once it is sent.
 import { useState } from "react";
 import useSWR, { mutate } from "swr";
 import { Copy } from "lucide-react";
 import { api, fetcher } from "@/lib/api";
 import { timestamp } from "@/lib/format";
-import { CandidateOutboxMessage, DailyRun, OutboxMessage } from "@/lib/types";
+import { CandidateOutboxMessage, DailyRun, MailState, OutboxMessage } from "@/lib/types";
 import { Empty, ErrorNote, PageHeader } from "@/components/PageHeader";
 import { useMe } from "@/components/Me";
 
 const KIND: Record<string, string> = {
-  welcome_link: "Welcome link", chase: "Reminder", before_day_one: "First-day information", first_week: "First-week check-in", trial_end: "Trial period reminder",
+  welcome_link: "Welcome link", password_link: "Sign-in link", chase: "Reminder", before_day_one: "First-day information", first_week: "First-week check-in", trial_end: "Trial period reminder",
   "interview offered": "Interview times", "interview confirmed": "Interview confirmed", "interview cancelled": "Interview cancelled", "interview reminder": "Interview reminder",
 };
 const RUN_WORDS: Record<keyof DailyRun, string> = {
@@ -24,27 +24,30 @@ export default function OutboxPage() {
   const { data: toCandidates } = useSWR<CandidateOutboxMessage[]>(me.role === "hr" ? "/hr/outbox/candidates" : null, fetcher);
   if (me.role !== "hr") return <Empty title="The outbox is for HR">Emails to new hires and to candidates are prepared here for HR to send.</Empty>;
   const both = !!data?.length && !!toCandidates?.length;
+  const appSends = [...(data ?? []), ...(toCandidates ?? [])].some((m) => m.can_send);
   return (
     <>
-      <PageHeader title="Outbox" description="Emails waiting to be sent. Copy one, send it from your own mailbox, then mark it as sent."
+      <PageHeader title="Outbox" description={appSends ? "Emails waiting to be sent. Read one, then send it from here. Or copy it, send it from your own mailbox and mark it as sent."
+                                                  : "Emails waiting to be sent. Copy one, send it from your own mailbox, then mark it as sent."}
         actions={<RunToday />} />
       {error && <ErrorNote message={error.message} />}
       {data && toCandidates && data.length === 0 && toCandidates.length === 0 && <div className="panel"><Empty title="Nothing to send">Welcome emails appear here when you create a welcome link for a new hire, and interview emails when a candidate's interview is arranged.</Empty></div>}
       {both && <h2 className="mb-2 font-medium">New hires</h2>}
-      <ul className="space-y-4">{data?.map((m) => <Message key={m.id} m={m} who={`${m.to_name ?? m.employee_name} (${m.to_email})${m.to_name && m.to_name !== m.employee_name ? `, about ${m.employee_name}` : ""}`} sentPath={`/hr/outbox/${m.id}/sent`} refresh="/hr/outbox" />)}</ul>
+      <ul className="space-y-4">{data?.map((m) => <Message key={m.id} m={m} who={`${m.to_name ?? m.employee_name} (${m.to_email})${m.to_name && m.to_name !== m.employee_name ? `, about ${m.employee_name}` : ""}`} path={`/hr/outbox/${m.id}`} refresh="/hr/outbox" />)}</ul>
       {!!toCandidates?.length && (
         <>
           <h2 className="mb-2 mt-8 font-medium">Candidates</h2>
-          <ul className="space-y-4">{toCandidates.map((m) => <Message key={m.id} m={m} who={`${m.candidate_name ?? "A candidate"} (${m.to_email})`} sentPath={`/hr/outbox/candidates/${m.id}/sent`} refresh="/hr/outbox/candidates" />)}</ul>
+          <ul className="space-y-4">{toCandidates.map((m) => <Message key={m.id} m={m} who={`${m.candidate_name ?? "A candidate"} (${m.to_email})`} path={`/hr/outbox/candidates/${m.id}`} refresh="/hr/outbox/candidates" />)}</ul>
         </>
       )}
     </>
   );
 }
 
-type Mail = { id: number; to_email: string; subject: string; body: string; kind: string; created_at: string; sent_at: string | null; sent_by_name: string | null };
+type Mail = { id: number; to_email: string; subject: string; body: string; kind: string; created_at: string; sent_at: string | null; sent_by_name: string | null } & MailState;
+const STATE: Record<MailState["state"], string> = { waiting: "Waiting to be sent", sending: "Being sent", unclear: "May have been sent", sent: "" };
 
-function Message({ m, who, sentPath, refresh }: { m: Mail; who: string; sentPath: string; refresh: string }) {
+function Message({ m, who, path, refresh }: { m: Mail; who: string; path: string; refresh: string }) {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -57,11 +60,12 @@ function Message({ m, who, sentPath, refresh }: { m: Mail; who: string; sentPath
       setTimeout(() => setCopied(false), 2000);
     } catch { setError("Your browser didn't allow copying. Select the text and copy it by hand."); }
   }
-  async function markSent() {
+  async function act(what: "send" | "sent") {
     setBusy(true);
     setError("");
-    try { await api(sentPath, { body: {} }); await mutate(refresh); }
-    catch (e) { setError((e as Error).message); setBusy(false); }
+    try { await api(`${path}/${what}`, { body: what === "send" ? { again: m.state === "unclear" } : {} }); }
+    catch (e) { setError((e as Error).message); }
+    finally { await mutate(refresh); setBusy(false); }
   }
 
   return (
@@ -74,15 +78,16 @@ function Message({ m, who, sentPath, refresh }: { m: Mail; who: string; sentPath
           </p>
           <p className="mt-0.5 inline-flex items-center gap-1.5 text-sm">
             <span className={`h-2 w-2 rounded-full ${m.sent_at ? "bg-ok" : "bg-wait"}`} aria-hidden />
-            {m.sent_at ? `Sent by ${m.sent_by_name ?? "HR"}, ${timestamp(m.sent_at)}` : "Waiting to be sent"}
+            {m.sent_at ? `Sent by ${m.sent_by_name ?? "HR"}${m.sent_how === "app" ? " from the app" : ""}, ${timestamp(m.sent_at)}` : STATE[m.state]}
           </p>
         </div>
-        <div className="flex shrink-0 gap-2">
+        <div className="flex shrink-0 flex-wrap gap-2">
           <button className="btn-quiet" onClick={copy}><Copy size={14} aria-hidden className="mr-1.5" />{copied ? "Copied" : "Copy email"}</button>
-          {!m.sent_at && <button className="btn-primary" disabled={busy} onClick={markSent}>Mark as sent</button>}
+          {(m.state === "waiting" || m.state === "unclear") && <button className={m.can_send ? "btn-quiet" : "btn-primary"} disabled={busy} onClick={() => act("sent")}>Mark as sent</button>}
+          {m.can_send && <button className="btn-primary" disabled={busy} onClick={() => act("send")}>{busy ? "Working…" : m.state === "unclear" ? "Send again" : "Send"}</button>}
         </div>
       </div>
-      {error && <div className="px-5 pt-3"><ErrorNote message={error} /></div>}
+      {(error || m.problem) && <div className="px-5 pt-3"><ErrorNote message={error || m.problem!} /></div>}
       <pre className="m-5 whitespace-pre-wrap break-words rounded border border-rule bg-paper px-4 py-3 font-sans text-sm leading-relaxed">{m.body}</pre>
     </li>
   );

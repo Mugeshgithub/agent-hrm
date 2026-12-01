@@ -10,6 +10,7 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **French leave types (congés payés, RTT, no sick balance) are not modelled.** Touches the balance columns, leave rules, about 10 web files and most tests; about 2-3 PRs, more for real RTT accrual. The French demo uses paid leave only for now (23 Nov).
 - **Test that CV text stays out of Langfuse against a live Langfuse before real candidate data.** The summary call is wrapped in `tracing.private_call()` and its trace keeps no input or output (entry 35), checked only by reading the installed instrumentation's source.
 - **Eval "category: when HR has not set it the assistant says so and gives each case" fails about 1 time in 10** (9/10 on main, 8/10 on #64's branch, 22 Nov; one CI retry on #64). The reply sometimes gives one notice period and mentions the other only as an "unless". Not fixed: CI's one retry covers it.
+- **An erased candidate's address can stay in AWS's suppression list** if an email to them bounced (PR #92). Remove it at erasure before real candidates.
 
 ### 1. Our own agent loop, not LangChain (backfilled, 2026-10-29)
 - **Chose:** a plain loop in [agent.py](../agent.py) on the Anthropic API: ask the model, run its tools, repeat, stop after 8 calls.
@@ -410,3 +411,11 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Cost:** results before and after come from two judges; the old one cannot be run again, so they were not compared.
 - **Change it when:** it is retired (not before 28 Sep 2027), or it misjudges a case of judge_tests.py.
 - **Measured:** judge_tests.py 28/28, three times, $0.25 in all.
+
+### 57. The app's email: HR presses Send, through Amazon SES (PR #92, 2026-12-01)
+- **Chose:** a Send button in the Outbox ([mailer.py](../mailer.py)), production server only, as no-reply@hr.cognivexai.eu; replies and bounces go to hr@cognivexai.eu. Plain text, no tracking.
+- **Not chosen:** sending by itself (some emails hold password links, and a person should read each one first); SMTP (a password to keep); retrying a timeout.
+- **Why:** never twice: the email is claimed in the database, the call is made once, and no clear answer shows "may have been sent" for HR to decide. Dead links are not sent.
+- **Cost:** reminders wait for a click; SES's sandbox reaches checked addresses only; bounces are not in the app.
+- **Change it when:** reminders are missed because nobody clicked, or real users come (leave the sandbox).
+- **Measured:** 13 rules of mailer.py broken on purpose, 13 caught by the tests; 6 people acting on one email at once sent it once at most.

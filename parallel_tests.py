@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 
 import db
@@ -21,6 +22,7 @@ import hr_queries
 import job_locks
 import leave_admin
 import migrate
+import outbox
 import payslips
 import rate_limits
 import tools
@@ -312,6 +314,20 @@ def wrong_passwords_at_once_all_count_and_lock_the_account():
     got = race(*[lambda: accounts.sign_in("emma@cognivexai.eu", "wrong")] * (accounts.MAX_WRONG + 4))
     assert [g["status"] for g in got].count(401) == accounts.MAX_WRONG, got          # no guess is checked once the account is locked
     assert accounts.sign_in("emma@cognivexai.eu", "right password 1").get("status") == 429
+
+
+# ---------- email ----------
+
+@test
+def two_clicks_on_send_send_one_email():
+    for _ in range(ROUNDS):
+        emp_id, mail, *_rest = et.a_welcome_email()
+        with et.ses() as fake:
+            real = fake.send_email
+            fake.send_email = lambda **given: (time.sleep(0.05), real(**given))[1]          # still leaving when the other click looks
+            got = race(*[lambda: outbox.send("H001", mail["id"]) for _ in range(5)], lambda: outbox.mark_sent("H001", mail["id"]))
+            assert len(ok(got)) == 1 and len(fake.sent) <= 1, (got, len(fake.sent))
+            assert one("SELECT COUNT(*) FROM outbox WHERE id = ? AND sent_at IS NOT NULL AND sending_since IS NULL", (mail["id"],)) == 1
 
 
 # ---------- migrations ----------

@@ -30,6 +30,16 @@ data "aws_iam_policy_document" "server" {
     actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"]
     resources = [for r in aws_ecr_repository.image : r.arn]
   }
+  statement {
+    sid       = "Email"
+    actions   = ["ses:SendEmail"]
+    resources = [aws_sesv2_email_identity.domain.arn, aws_sesv2_email_identity.hr.arn] # hr: where bounces go, and the test address
+    condition {
+      test     = "StringEquals"
+      variable = "ses:FromAddress"
+      values   = ["no-reply@${var.domain}"]
+    }
+  }
 }
 
 resource "aws_iam_role" "server" {

@@ -1,7 +1,7 @@
 # accounts.py: signing in with an email and a password.
 #
-# HR sends each person a link to set their own password. The app has no email yet, so the email waits in the outbox for HR to send, as a
-# welcome link does; the link is taken out of the outbox once HR marks it sent. The same link sets a forgotten password again.
+# HR sends each person a link to set their own password. The email waits in the outbox for HR to send (mailer.py), as a
+# welcome link does; the link is taken out of the outbox once it is sent. The same link sets a forgotten password again.
 # The first HR person has nobody to send them a link: `python accounts.py link H001` prints one, for whoever runs the server.
 #
 # What is kept, and what is not:

@@ -9,6 +9,8 @@ x-api: &api
     HRM_SECRET_ID: ${HRM_SECRET_ID}
     HRM_DB_PARAMETER: ${HRM_DB_PARAMETER}
     AWS_DEFAULT_REGION: ${HRM_REGION}
+    HRM_MAIL_FROM: no-reply@${HRM_DOMAIN}     # emails (mailer.py): not in /etc/hrm.env, which is only written when the server is made
+    HRM_MAIL_REPLY_TO: hr@cognivexai.eu       # replies and bounces; infra/versions.tf has it too
   volumes: ["/srv/hrm/cache:/cache"]
   read_only: true
   tmpfs: [/tmp]

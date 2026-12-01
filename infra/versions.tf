@@ -38,6 +38,12 @@ variable "alert_email" {
   description = "Gets the budget and server alerts"
 }
 
+variable "hr_email" {
+  type        = string
+  default     = "hr@cognivexai.eu"
+  description = "Replies and bounces of the app's emails, and the first address it may write to (deploy/compose.yml has it too)"
+}
+
 variable "monthly_budget_usd" {
   type        = number
   default     = 43 # €40 at 1.0957 (ECB, 27 Nov 2026): AWS budgets are in dollars

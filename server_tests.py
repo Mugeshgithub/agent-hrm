@@ -479,6 +479,11 @@ def hr_issues_a_welcome_link_the_email_waits_in_the_outbox_and_only_hr_sees_it()
     assert hr.post(f"/api/hr/outbox/{mail['id']}/sent").status_code == 200
     assert token not in hr.get("/api/hr/outbox").json()[0]["body"]                         # scrubbed once sent
     assert as_person("E001").post(f"/api/hr/outbox/{mail['id']}/sent").status_code == 403
+    for path in (f"/api/hr/outbox/{mail['id']}/send", "/api/hr/outbox/candidates/1/send"):
+        assert TestClient(server.app).post(path, json={}).status_code == 401
+        assert all(as_person(who).post(path, json={}).status_code == 403 for who in ("E001", "M001")), path
+        refused = hr.post(path, json={"again": True})                                                          # not the production server: nothing leaves
+        assert refused.status_code == 400 and "doesn't send email here" in refused.json()["detail"], path
     nobody = hr.post("/api/hr/people/E001/welcome-link")                                    # E001 has no checklist
     assert nobody.status_code == 400 and "no onboarding checklist" in nobody.json()["detail"]
 

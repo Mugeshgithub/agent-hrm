@@ -29,7 +29,7 @@ export function WelcomeLinkPanel({ empId, firstName }: { empId: string; firstNam
   }
 
   const state = status?.state;
-  const line = !status ? "Not created yet. Creating it puts the welcome email in the Outbox for you to copy."
+  const line = !status ? "Not created yet. Creating it puts the welcome email in the Outbox for you to send."
     : state === "ready" ? `Valid until ${day(status.expires_at.slice(0, 10))}. ${status.last_used_at ? `Opened ${timestamp(status.last_used_at)}.` : "Not opened yet."}`
     : state === "locked" ? `Locked after ${status.max_wrong_codes} wrong codes. Create a new link.`
     : state === "expired" ? `Expired on ${day(status.expires_at.slice(0, 10))}. Create a new link.`
@@ -53,7 +53,7 @@ export function WelcomeLinkPanel({ empId, firstName }: { empId: string; firstNam
       {error && <div className="mt-2"><ErrorNote message={error} /></div>}
       {issued && (
         <div className="mt-3 rounded border border-rule bg-paper px-4 py-3" role="status">
-          <p>Link created for {firstName}. Copy the email from the <Link href="/outbox" className="text-dossier hover:underline">Outbox</Link>, then give {firstName} this code by phone or message:</p>
+          <p>Link created for {firstName}. Send the email from the <Link href="/outbox" className="text-dossier hover:underline">Outbox</Link>, then give {firstName} this code by phone or message:</p>
           <p className="my-2 text-xl font-semibold tracking-[0.3em]" aria-label={`Code ${issued.code.split("").join(" ")}`}>{issued.code}</p>
           <p className="text-sm text-ink-soft">It isn't in the email, and this is the only time it is shown. Creating a new link cancels this one.</p>
           <button className="btn-ghost mt-1" onClick={() => setIssued(null)}>Done</button>
