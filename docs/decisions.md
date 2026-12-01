@@ -402,3 +402,11 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Cost:** a rebuild starts empty: keys, DNS, law articles and accounts again.
 - **Change it when:** real data comes: Paid plan, 7 days of backups.
 - **Measured:** the same 38 resources as the approved plan; 6 rules broken on purpose, 6 caught; another account refused. Destroy itself has not run on AWS.
+
+### 56. The judge moves to Claude Sonnet 5.5 (PR #93, 2026-12-01)
+- **Chose:** `claude-sonnet-5-5` with `thinking: between_tools` (no thinking before the answer, as before) and 2,000 tokens; its instructions word for word the same. Each eval run prints the judge's model.
+- **Not chosen:** low-effort thinking (a second change at once); Haiku (it misjudged good replies, see [judge.py](../judge.py)).
+- **Why:** Anthropic retired `claude-sonnet-4-5` on 30 Nov 2026: every run with a policy or law eval stopped with a 404.
+- **Cost:** results before and after come from two judges; the old one cannot be run again, so they were not compared.
+- **Change it when:** it is retired (not before 28 Sep 2027), or it misjudges a case of judge_tests.py.
+- **Measured:** judge_tests.py 28/28, three times, $0.25 in all.
