@@ -318,7 +318,7 @@ def reset_memory():
 # ---------- run the agent ----------
 
 from citations import ungrounded_citations
-from judge import judge   # LLM-as-judge: every claim supported by this turn's tool results (tested in judge_tests.py)
+from judge import JUDGE_MODEL, judge   # LLM-as-judge: every claim supported by this turn's tool results (tested in judge_tests.py)
 
 
 # a reply that only announces a search ("I'll search the policy first") instead of answering
@@ -3188,7 +3188,7 @@ def run_cases(cases):
     retries = retries_allowed()
     labour_db = labour_db_available()
     print(f"Eval run: {RUN_ID}  (tracing {'ON' if tracing.ENABLED else 'OFF'}, "
-          f"labour-law database {'ON' if labour_db else 'OFF'}, retries {retries})\n")
+          f"labour-law database {'ON' if labour_db else 'OFF'}, retries {retries}, judge model {JUDGE_MODEL})\n")
     for case in cases:
         if case.get("needs_labour_db") and not labour_db:
             skipped += 1
@@ -3226,7 +3226,9 @@ def run_evals(only=None):
 
 
 def finish(passed, ran, retried):
-    # the end of a run: list the retried tests; too many retries fail the run even if every test passed
+    # the end of a run: the judge's model (results from two models are not compared as if they were one), then the retried tests;
+    # too many retries fail the run even if every test passed
+    print(f"Judge model: {JUDGE_MODEL}")
     lines, too_many = retry_report(retried)
     for line in lines:
         print(line)
@@ -3246,7 +3248,7 @@ def run_parallel(indices, workers):
     groups = [indices[w::workers] for w in range(workers)]
     env = {**os.environ, "EVAL_RUN_ID": RUN_ID, "PYTHONUNBUFFERED": "1"}   # workers inherit EVAL_RETRIES too
     print(f"Eval run: {RUN_ID}  ({len(indices)} tests on {workers} workers, "
-          f"{', '.join(str(len(g)) for g in groups)} each)\n")
+          f"{', '.join(str(len(g)) for g in groups)} each, judge model {JUDGE_MODEL})\n")
 
     lock = threading.Lock()
     results = {}     # worker number -> {"passed", "ran", "skipped"}, filled from its RESULT line

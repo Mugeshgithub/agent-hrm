@@ -404,7 +404,15 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Change it when:** real data comes: Paid plan, 7 days of backups.
 - **Measured:** the same 38 resources as the approved plan; 6 rules broken on purpose, 6 caught; another account refused. Destroy itself has not run on AWS.
 
-### 56. The app's email: HR presses Send, through Amazon SES (PR #92, 2026-12-01)
+### 56. The judge moves to Claude Sonnet 5.5 (PR #93, 2026-12-01)
+- **Chose:** `claude-sonnet-5-5` with `thinking: between_tools` (no thinking before the answer, as before) and 2,000 tokens; its instructions word for word the same. Each eval run prints the judge's model.
+- **Not chosen:** low-effort thinking (a second change at once); Haiku (it misjudged good replies, see [judge.py](../judge.py)).
+- **Why:** Anthropic retired `claude-sonnet-4-5` on 30 Nov 2026: every run with a policy or law eval stopped with a 404.
+- **Cost:** results before and after come from two judges; the old one cannot be run again, so they were not compared.
+- **Change it when:** it is retired (not before 28 Sep 2027), or it misjudges a case of judge_tests.py.
+- **Measured:** judge_tests.py 28/28, three times, $0.25 in all.
+
+### 57. The app's email: HR presses Send, through Amazon SES (PR #92, 2026-12-01)
 - **Chose:** a Send button in the Outbox ([mailer.py](../mailer.py)), production server only, as no-reply@hr.cognivexai.eu; replies and bounces go to hr@cognivexai.eu. Plain text, no tracking.
 - **Not chosen:** sending by itself (some emails hold password links, and a person should read each one first); SMTP (a password to keep); retrying a timeout.
 - **Why:** never twice: the email is claimed in the database, the call is made once, and no clear answer shows "may have been sent" for HR to decide. Dead links are not sent.

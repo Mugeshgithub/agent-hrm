@@ -10,7 +10,7 @@ load_dotenv()
 client = anthropic.Anthropic()
 # a judge should be stronger than the model it judges: Haiku misjudged a different good reply on each run
 # (too literal: "due on" vs "available on"), so the judge uses Sonnet
-JUDGE_MODEL = "claude-sonnet-4-5"
+JUDGE_MODEL = "claude-sonnet-5-5"          # claude-sonnet-4-5 was retired on 30 Nov 2026
 
 JUDGE_PROMPT = """You check an HR assistant's reply against the tool results it received in this turn.
 
@@ -53,7 +53,8 @@ def judge(question, reply, sources):
     content = (f"User question:\n{question}\n\n"
                f"Tool results in this turn:\n{chr(10).join(sources) if sources else '(no tool was called)'}\n\n"
                f"Assistant reply:\n{reply}")
-    resp = client.messages.create(model=JUDGE_MODEL, max_tokens=600, system=JUDGE_PROMPT,
+    # between_tools: no thinking before the answer, as with the model before (it is on by default here, and "disabled" is refused)
+    resp = client.messages.create(model=JUDGE_MODEL, max_tokens=2000, thinking={"type": "between_tools"}, system=JUDGE_PROMPT,
                                   messages=[{"role": "user", "content": content}])
     text = "".join(b.text for b in resp.content if b.type == "text")
     unsupported = verdict(text)          # tolerates text around the JSON, and a verdict the judge corrected
