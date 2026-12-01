@@ -1,5 +1,5 @@
-# welcome.py: the personal welcome link of a new hire (onboarding PR 2). HR issues a link; the app has no
-# email yet, so the email is queued in the outbox for HR to copy. The link is a random token (stored only as a
+# welcome.py: the personal welcome link of a new hire (onboarding PR 2). HR issues a link; its
+# email is queued in the outbox for HR to send (mailer.py). The link is a random token (stored only as a
 # hash) that works for 14 days, and it needs a 6-digit code that HR gives the person another way, so a
 # forwarded email alone is not enough. After 5 wrong codes the link is locked; a new link replaces the old one.
 # Opening the link signs the person in as a "new_hire": a session that can only read their own checklist.

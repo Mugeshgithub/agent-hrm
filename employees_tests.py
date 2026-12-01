@@ -23,6 +23,7 @@ os.environ["HRM_FILES_DIR"] = tempfile.mkdtemp()                       # and a t
 import demo_data
 import employees as e
 import checkins
+import accounts
 import application_summary
 import candidate_assistant
 import careers
@@ -33,6 +34,7 @@ import employee_files
 import file_store
 import interviews
 import jobs
+import mailer
 import untrusted
 import needs_you
 import onboarding
@@ -3025,6 +3027,250 @@ def the_calls_are_the_ones_aws_accepts():
         assert file_store.get(name) == b"x" and file_store.get(name) is None
         file_store.discard(name)
         stub.assert_no_pending_responses()
+
+
+# ---------- the app's own email (mailer.py) ----------
+
+class AwsAnswer(Exception):
+    def __init__(self, code, status):
+        super().__init__(f"secret detail about {code}")
+        self.response = {"Error": {"Code": code}, "ResponseMetadata": {"HTTPStatusCode": status}}
+
+
+class ReadTimeoutError(Exception):
+    pass
+
+
+class EndpointConnectionError(Exception):
+    pass
+
+
+class FakeSes:
+    def __init__(self):
+        self.sent, self.fails = [], None
+
+    def send_email(self, **given):
+        self.sent.append(given)
+        if self.fails:
+            raise self.fails
+        return {"MessageId": f"ses-{len(self.sent)}"}
+
+
+@contextlib.contextmanager
+def ses():
+    """The production server with a fake SES. Not for hiring or resetting: those are done before."""
+    fake = FakeSes()
+    was = os.environ.get("HRM_ENV")
+    os.environ.update(HRM_ENV="production", HRM_MAIL_FROM="no-reply@hr.example.com", HRM_MAIL_REPLY_TO="hr@example.com")
+    mailer.CLIENT = fake
+    mailer.DAILY.clear()
+    try:
+        yield fake
+    finally:
+        mailer.CLIENT = None
+        for name in ("HRM_ENV", "HRM_MAIL_FROM", "HRM_MAIL_REPLY_TO"):
+            os.environ.pop(name, None)
+        if was is not None:
+            os.environ["HRM_ENV"] = was
+
+
+def set_mail(message_id, table="outbox", **values):
+    conn = db.get_conn()
+    with conn:
+        for name, value in values.items():
+            conn.execute(f"UPDATE {table} SET {name} = ? WHERE id = ?", (value, message_id))
+    conn.close()
+
+
+def a_welcome_email():
+    fresh()
+    emp_id = hire()
+    issued = welcome.issue_link("H001", emp_id, APP)
+    mail = next(m for m in outbox.messages("H001") if m["id"] == issued["outbox_id"])
+    return emp_id, mail, re.search(r"/welcome/([A-Za-z0-9_-]+)", mail["body"]).group(1), issued["code"]
+
+
+@test
+def hr_sends_a_welcome_email_once_and_its_link_leaves_the_database():
+    emp_id, mail, token, code = a_welcome_email()
+    with ses() as fake:
+        assert outbox.messages("H001")[0]["can_send"] is True
+        for who in ("E001", "M001", emp_id, "nobody"):
+            assert outbox.send(who, mail["id"]) == {"error": "Only HR can send an email."}
+        assert fake.sent == [] and outbox.send("H001", 9999) == {"error": "No such message."}
+        assert outbox.send("H001", mail["id"]) == {"success": True, "id": mail["id"]}
+        assert outbox.send("H001", mail["id"]) == {"error": mailer.ALREADY} and outbox.send("H001", mail["id"], again=True) == {"error": mailer.ALREADY}
+        assert len(fake.sent) == 1
+        given = fake.sent[0]
+        assert given["FromEmailAddress"] == "CognivexAI HR <no-reply@hr.example.com>" and given["Destination"] == {"ToAddresses": [mail["to_email"]]}
+        assert given["ReplyToAddresses"] == ["hr@example.com"] and given["FeedbackForwardingEmailAddress"] == "hr@example.com"
+        assert list(given["Content"]["Simple"]["Body"]) == ["Text"] and f"/welcome/{token}" in given["Content"]["Simple"]["Body"]["Text"]["Data"]
+        assert "ConfigurationSetName" not in given                                                              # no tracking
+        row = outbox.messages("H001")[0]
+        assert (row["state"], row["sent_how"], row["sent_by_name"], row["can_send"], row["problem"]) == ("sent", "app", "Narmadha", False, None)
+        assert token not in row["body"] and "provider_id" not in row and "sending_since" not in row
+        assert outbox.mark_sent("H001", mail["id"]) == {"error": mailer.ALREADY}
+    assert ("outbox", "sent: Welcome to CognivexAI: your personal page", "Sent by the app") in [
+        (c["field"], c["new_value"], c["reason"]) for c in e.history("H001", emp_id)["changes"]]
+    assert welcome.open_link(token, code) == {"emp_id": emp_id}                                                 # the person's link still works
+
+
+@test
+def outside_the_production_server_nothing_is_ever_sent():
+    emp_id, mail, *_ = a_welcome_email()
+    with ses() as fake:
+        for off in ({"HRM_ENV": "development"}, {"HRM_ENV": ""}, {"HRM_MAIL_FROM": ""}):
+            was = {k: os.environ[k] for k in off}
+            os.environ.update(off)
+            assert "doesn't send email here" in outbox.send("H001", mail["id"])["error"] and outbox.messages("H001")[0]["can_send"] is False
+            os.environ.update(was)
+        assert fake.sent == [] and outbox.messages("H001")[0]["state"] == "waiting"
+
+
+@test
+def a_clear_refusal_leaves_the_email_waiting_with_the_reason():
+    emp_id, mail, *_ = a_welcome_email()
+    with ses() as fake:
+        for failure, words in ((AwsAnswer("MessageRejected", 400), "test period"), (AwsAnswer("TooManyRequestsException", 429), "TooManyRequestsException"),
+                               (EndpointConnectionError("secret detail"), "EndpointConnectionError")):
+            fake.fails = failure
+            got = outbox.send("H001", mail["id"])["error"]
+            row = outbox.messages("H001")[0]
+            assert words in got and "secret detail" not in got and (row["state"], row["can_send"]) == ("waiting", True) and words in row["problem"], (got, row)
+        fake.fails = None
+        assert outbox.send("H001", mail["id"])["success"] and outbox.messages("H001")[0]["problem"] is None
+
+
+@test
+def without_a_clear_answer_the_email_is_not_sent_again_unless_hr_says_so():
+    for failure in (ReadTimeoutError("x"), AwsAnswer("InternalFailure", 500), KeyError("MessageId")):
+        emp_id, mail, *_ = a_welcome_email()
+        with ses() as fake:
+            fake.fails = failure
+            assert outbox.send("H001", mail["id"]) == {"error": mailer.UNCLEAR}
+            fake.fails = None
+            row = outbox.messages("H001")[0]
+            assert row["state"] == "unclear" and row["problem"] == mailer.UNCLEAR and row["sent_at"] is None
+            assert outbox.send("H001", mail["id"]) == {"error": mailer.UNCLEAR} and len(fake.sent) == 1
+            fake.fails = AwsAnswer("MessageRejected", 400)                                                      # the second try is refused: the first may still have arrived
+            assert "may still have arrived" in outbox.send("H001", mail["id"], again=True)["error"] and outbox.messages("H001")[0]["state"] == "unclear"
+            fake.fails = None
+            assert outbox.send("H001", mail["id"], again=True)["success"] and len(fake.sent) == 3
+    emp_id, mail, token, _ = a_welcome_email()                                                                  # or HR learns it arrived, and says so
+    with ses() as fake:
+        fake.fails = ReadTimeoutError("x")
+        outbox.send("H001", mail["id"])
+        assert outbox.mark_sent("H001", mail["id"])["success"]
+        row = outbox.messages("H001")[0]
+        assert (row["state"], row["sent_how"]) == ("sent", "hand") and token not in row["body"]
+
+
+@test
+def an_email_whose_sender_crashed_is_sending_then_unclear():
+    emp_id, mail, *_ = a_welcome_email()
+    with ses() as fake:
+        set_mail(mail["id"], sending_since=time.time() - 5)
+        assert outbox.messages("H001")[0]["state"] == "sending" and outbox.messages("H001")[0]["can_send"] is False
+        for act in (outbox.send("H001", mail["id"]), outbox.send("H001", mail["id"], again=True), outbox.mark_sent("H001", mail["id"])):
+            assert act == {"error": mailer.SENDING}
+        set_mail(mail["id"], sending_since=time.time() - mailer.WAIT - 1)
+        assert outbox.messages("H001")[0]["state"] == "unclear" and outbox.send("H001", mail["id"]) == {"error": mailer.UNCLEAR} and fake.sent == []
+
+
+@test
+def a_link_that_no_longer_works_is_not_sent():
+    emp_id, mail, *_ = a_welcome_email()
+    newer = welcome.issue_link("H001", emp_id, APP)["outbox_id"]                                                # replaced
+    with ses() as fake:
+        assert outbox.send("H001", mail["id"]) == {"error": mailer.DEAD_LINK} and fake.sent == []
+        welcome.revoke_link("H001", emp_id, "Wrong address")                                                    # cancelled
+        assert outbox.send("H001", newer) == {"error": mailer.DEAD_LINK} and fake.sent == []
+    fresh()
+    first, second = (accounts.issue_link("H001", "E001", APP)["outbox_id"] for _ in range(2))
+    with ses() as fake:
+        assert outbox.send("H001", first) == {"error": mailer.DEAD_LINK} and outbox.send("H001", second)["success"] and len(fake.sent) == 1
+    late = accounts.issue_link("H001", "E001", APP, now=datetime(2026, 1, 1))["outbox_id"]                       # expired
+    with ses() as fake:
+        assert outbox.send("H001", late) == {"error": mailer.DEAD_LINK} and fake.sent == []
+
+
+@test
+def one_person_per_email_one_line_of_subject_and_a_daily_limit():
+    emp_id, mail, *_ = a_welcome_email()
+    with ses() as fake:
+        for bad in ("a@example.com, b@example.com", "Anu <anu@example.com>", "a@example.com\nBcc: b@example.com", "anu", "a@b", ""):
+            set_mail(mail["id"], to_email=bad)
+            assert outbox.send("H001", mail["id"]) == {"error": mailer.REFUSED["BadAddress"]}, bad
+        assert fake.sent == []
+        set_mail(mail["id"], to_email="anu@example.com", subject="Hello\r\nBcc: b@example.com")
+        was, mailer.DAILY = mailer.DAILY, mailer.rate_limits.Throttle("mail", 1, 86400)
+        try:
+            assert outbox.send("H001", mail["id"])["success"] and fake.sent[0]["Content"]["Simple"]["Subject"]["Data"] == "Hello Bcc: b@example.com"
+            other = accounts.issue_link("H001", "E001", APP)["outbox_id"]
+            assert outbox.send("H001", other) == {"error": mailer.LIMIT} and len(fake.sent) == 1
+            assert next(m for m in outbox.messages("H001") if m["id"] == other)["state"] == "waiting"
+        finally:
+            mailer.DAILY = was
+
+
+@test
+def a_candidates_email_is_sent_by_hr_only_and_an_erased_candidates_never():
+    job, app_id, token = an_interview_candidate()
+    offered(app_id)
+    mail = interviews.outbox("H001")[0]
+    with ses() as fake:
+        assert interviews.send("M001", mail["id"]) == {"error": "Only HR can send an email."}
+        assert interviews.send("H001", mail["id"]) == {"success": True, "id": mail["id"]} and fake.sent[0]["Destination"] == {"ToAddresses": [mail["to_email"]]}
+        assert interviews.waiting_messages() == 0
+    offered(app_id)
+    waiting = interviews.outbox("H001")[0]["id"]
+    assert careers.withdraw(token) == {"erased": True}
+    with ses() as fake:
+        assert interviews.send("H001", waiting) == {"error": "No such message."} and fake.sent == []
+
+
+@test
+def a_candidate_erased_while_their_email_leaves_is_not_written_back():
+    job, app_id, token = an_interview_candidate()
+    offered(app_id)
+    mail = interviews.outbox("H001")[0]
+    with ses() as fake:
+        real = fake.send_email
+
+        def erase_meanwhile(**given):
+            assert careers.withdraw(token) == {"erased": True}
+            return real(**given)
+        fake.send_email = erase_meanwhile
+        assert interviews.send("H001", mail["id"])["success"]
+    assert careers._rows("SELECT COUNT(*) AS n FROM candidate_outbox")[0]["n"] == 0
+
+
+@test
+def the_call_to_ses_matches_aws_own_description_and_is_tried_once():
+    try:
+        import boto3
+        from botocore.stub import Stubber
+    except ImportError:
+        return                                                                                                  # the CI job has it
+    emp_id, mail, *_ = a_welcome_email()
+    with ses():
+        mailer.CLIENT = None
+        was = {k: os.environ.get(k) for k in ("AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")}
+        os.environ.update(AWS_DEFAULT_REGION="eu-north-1", AWS_ACCESS_KEY_ID="test", AWS_SECRET_ACCESS_KEY="test")
+        try:
+            client = mailer._client()
+            assert client.meta.config.retries["total_max_attempts"] == 1
+            with Stubber(client) as stub:
+                stub.add_client_error("send_email", "MessageRejected", http_status_code=400)
+                stub.add_response("send_email", {"MessageId": "m-1"}, {
+                    "FromEmailAddress": "CognivexAI HR <no-reply@hr.example.com>", "Destination": {"ToAddresses": [mail["to_email"]]},
+                    "ReplyToAddresses": ["hr@example.com"], "FeedbackForwardingEmailAddress": "hr@example.com",
+                    "Content": {"Simple": {"Subject": {"Data": mail["subject"], "Charset": "UTF-8"}, "Body": {"Text": {"Data": mail["body"], "Charset": "UTF-8"}}}}})
+                assert "test period" in outbox.send("H001", mail["id"])["error"] and outbox.send("H001", mail["id"])["success"]
+                stub.assert_no_pending_responses()
+        finally:
+            for k, v in was.items():
+                os.environ.pop(k) if v is None else os.environ.update({k: v})
 
 
 if __name__ == "__main__":

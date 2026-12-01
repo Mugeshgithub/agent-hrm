@@ -45,6 +45,10 @@ run "the_rules_that_must_not_change" {
     condition     = !aws_db_instance.hrm.skip_final_snapshot && !aws_s3_bucket.files.force_destroy && aws_secretsmanager_secret.app.recovery_window_in_days == 7 && alltrue([for r in aws_ecr_repository.image : !r.force_delete])
     error_message = "Nothing that holds data can be deleted by accident."
   }
+  assert {
+    condition     = aws_sesv2_email_identity.domain.email_identity == "hr.cognivexai.eu" && aws_sesv2_email_identity.hr.email_identity == "hr@cognivexai.eu"
+    error_message = "The app writes as its own domain, not the company's, and may only write to the HR address."
+  }
 }
 
 run "a_shutdown_leaves_nothing_behind" {

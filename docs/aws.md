@@ -17,8 +17,9 @@ real person's data: the Paid plan, then `backup_days = 7`.
 
 ## Backups and deleted data
 
-**Deleted data leaves backups within 7 days.** The database's automatic backups are kept 1 day (7 at most, `backup_days`). In S3, the old version of a deleted file is
-removed 6 days after the deletion, rounded up by S3 to the next midnight UTC, so on day 7 (S3 then removes it in the background).
+**Deleted data normally leaves backups within about 7 days.** The database's automatic backups are kept 1 day (7 at most, `backup_days`). In S3, the old version of a deleted file is
+marked for removal 6 days after the deletion, rounded up by S3 to the next midnight UTC, and removed in the background, sometimes a little later. So do not
+promise an exact day: "deleted from our system today, and backup copies are erased automatically, normally within about 7 days".
 
 - **Undo:** for 6 days a deleted file can be brought back in the S3 console, by the account's owner, not by the app.
 - **After restoring the database,** people erased since that backup are back: run the retention job, and erase again anyone who withdrew.
@@ -48,12 +49,18 @@ infra/tf.sh apply hrm.tfplan
 5. DNS: an `A` record `hr` pointing to `server_address`.
 6. Secrets Manager, entry `hrm/app`: paste a JSON object with `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `HRM_SESSION_SECRET` (a new random
    one), `PISTE_CLIENT_ID`, `PISTE_CLIENT_SECRET`, `PISTE_ENV`. No Langfuse keys until the CV check is done.
-7. `deploy/release.sh`, then the go-live steps (their own PR): the law articles, the first HR account, the timers.
+7. Email: the three `CNAME` records of `infra/tf.sh output email_dns_records`, and the link AWS sends to the HR address (`hr_email`). Only that address
+   can receive the app's emails until AWS takes SES out of its sandbox (a request in the SES console, before real users).
+8. `deploy/release.sh`, then the go-live steps (their own PR): the law articles, the first HR account, the timers.
+9. An outside monitor (UptimeRobot, free) on `https://hr.cognivexai.eu/api/health`: it answers only if the app and its database do. The alarms
+   watch the machine and the disk, not the app.
 
 ## Day to day
 
 - **Deploy:** `aws login --region eu-north-1`, then `deploy/release.sh` on an up-to-date `main`. A version that does not start is replaced by the one before
   (a database migration is not undone).
+- **Back to an older version** that still starts but misbehaves: in a shell on the server, `sudo hrm-deploy <first 12 characters of the commit>`. The last 4
+  versions are kept. A migration is not undone, and data written since stays.
 - **A shell on the server:** `aws ssm start-session --target <server_id>`. There is no SSH.
 - **A job by hand:** `sudo hrm-job python recruitment_jobs.py`.
 - **A new database password:** raise `db_password_version`, `infra/tf.sh apply`, then on the server `sudo docker restart hrm-api-1`
@@ -70,7 +77,7 @@ pasted keys. Only for demo data.
 1. GoDaddy: delete the `A` record `hr`. AWS gives the address to someone else afterwards, and the name must not point at them.
 2. `infra/tf.sh apply -var shutdown=true`: changes protections only (the database, files, images and secret may now be deleted). It should say
    "0 to add" and "0 to destroy".
-3. `infra/tf.sh destroy -var shutdown=true`. It should end with "38 destroyed". If it stops halfway, run this line again, not line 2 (which
+3. `infra/tf.sh destroy -var shutdown=true`. It should end with "40 destroyed". If it stops halfway, run this line again, not line 2 (which
    would put back what is already gone).
 4. Check: `infra/tf.sh state list` prints nothing but `data.` lines.
 
@@ -82,8 +89,9 @@ is not empty. Nothing to make again in `bootstrap`.
 
 **Up again** (about 30 minutes):
 
-1. `infra/tf.sh plan -out=hrm.tfplan`, read it ("38 to add"), `infra/tf.sh apply hrm.tfplan`.
-2. Confirm the alert email again; GoDaddy: the `A` record `hr` with the new `server_address`.
+1. `infra/tf.sh plan -out=hrm.tfplan`, read it ("40 to add"), `infra/tf.sh apply hrm.tfplan`.
+2. Confirm the alert email and the HR address again; GoDaddy: the `A` record `hr` with the new `server_address`, and the three new email `CNAME` records
+   (the old three go).
 3. Paste the keys into `hrm/app` again (a new `HRM_SESSION_SECRET` signs everyone out, which is fine).
 4. `deploy/release.sh`, then the go-live steps again: law articles, first HR account, timers.
 

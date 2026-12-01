@@ -482,7 +482,7 @@ function InterviewDialog({ c, onClose }: { c: Candidate; onClose: () => void }) 
               <form onSubmit={offer} className="space-y-3" aria-label="Offer times">
                 <h3 className="font-medium">{isOpen ? "Offer other times (they replace the current ones)" : "Offer times"}</h3>
                 <p className="text-sm text-ink-soft">Offer {data.max_slots} at most. {c.name} chooses one on their page. All times are Paris time.
-                  The app sends no email: the message waits in the Outbox for HR to send.</p>
+                  The message waits in the Outbox for HR to send.</p>
                 {slots.map((s, i) => (
                   <div key={i} className="flex items-center gap-2">
                     <input className="field" type="datetime-local" aria-label={`Time ${i + 1}`} value={s} onChange={(e) => setSlot(i, e.target.value)} />

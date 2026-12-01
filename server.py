@@ -670,6 +670,16 @@ def outbox_sent(message_id: int, request: Request):
     return fail_on_error(outbox.mark_sent(hr["id"], message_id))
 
 
+class SendIn(BaseModel):
+    again: bool = False          # HR saw "may have been sent" and sends it once more
+
+
+@app.post("/api/hr/outbox/{message_id}/send")
+def outbox_send(message_id: int, body: SendIn, request: Request):
+    hr = need(request, "hr")
+    return fail_on_error(outbox.send(hr["id"], message_id, body.again))      # mailer.py: on the production server only
+
+
 @app.get("/api/hr/outbox/candidates")
 def hr_candidate_outbox(request: Request):
     hr = need(request, "hr")
@@ -686,6 +696,12 @@ def candidate_outbox_reminders(request: Request):
 def candidate_outbox_sent(message_id: int, request: Request):
     hr = need(request, "hr")
     return fail_on_error(interviews.mark_sent(hr["id"], message_id))
+
+
+@app.post("/api/hr/outbox/candidates/{message_id}/send")
+def candidate_outbox_send(message_id: int, body: SendIn, request: Request):
+    hr = need(request, "hr")
+    return fail_on_error(interviews.send(hr["id"], message_id, body.again))
 
 
 @app.get("/api/welcome/{token}")

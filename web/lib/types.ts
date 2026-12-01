@@ -104,7 +104,9 @@ export type WelcomeLinkStatus = {
 export type Reminder = { id: number; message: string; created_at: string };
 export type DailyRun = { chase: string[]; before_day_one: string[]; first_week: string[]; trial_end: string[] };
 export type IssuedLink = { success: true; code: string; expires_at: string; outbox_id: number; to: string };
-export type OutboxMessage = {
+// sending (mailer.py): unclear = the email service did not answer, so it may have been sent. can_send: this copy of the app may send it now.
+export type MailState = { state: "waiting" | "sending" | "unclear" | "sent"; can_send: boolean; problem: string | null; sent_how: "app" | "hand" | null };
+export type OutboxMessage = MailState & {
   id: number; emp_id: string; employee_name: string; to_email: string; to_name: string | null; subject: string; body: string; kind: string;
   created_at: string; sent_at: string | null; sent_by_name: string | null;
 };
@@ -209,7 +211,7 @@ export type StaffInterviewView = InterviewView & { offered_by: string | null };
 export type StaffInterview = {
   current: StaffInterviewView | null; earlier: StaffInterviewView[]; can_offer: boolean; reason: string | null; job_title: string; zone: string; durations: number[]; max_slots: number;
 };
-export type CandidateOutboxMessage = {
+export type CandidateOutboxMessage = MailState & {
   id: number; application_id: number; candidate_name: string | null; to_email: string; subject: string; body: string; kind: string;
   created_at: string; sent_at: string | null; sent_by_name: string | null;
 };

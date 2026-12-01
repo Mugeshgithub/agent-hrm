@@ -8,8 +8,9 @@ resource "aws_db_parameter_group" "hrm" {
   name   = "hrm-pg17"
   family = "postgres17"
   parameter {
-    name  = "rds.force_ssl"
-    value = "1"
+    name         = "rds.force_ssl"
+    value        = "1"
+    apply_method = "pending-reboot" # what AWS keeps for it: without this line every plan shows a change
   }
 }
 

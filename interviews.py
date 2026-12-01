@@ -1,5 +1,5 @@
 # interviews.py: recruitment, step 5: scheduling an interview. The hiring manager (or HR) offers a few times; the candidate picks one on their private
-# page; the confirmation and the reminder wait in the candidate outbox for HR to copy and send (the app sends no email, like outbox.py); either side can
+# page; the confirmation and the reminder wait in the candidate outbox for HR to send (mailer.py, like outbox.py); either side can
 # cancel, and the way to change a time is to offer new ones. The confirmed time can be downloaded as an .ics file. There is no calendar integration.
 # No AI is involved: nothing here decides anything about a candidate, it only fixes a time that people chose. Rules:
 #   - only HR or the job's hiring manager offers or cancels, and only for a candidate still in the process; times are Paris time, in the future, at most
@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 import careers
 import db
 import jobs
+import mailer
 import onboarding
 from jobs import _rows, get_employee
 
@@ -382,31 +383,28 @@ def calendar_for_staff(actor_id, application_id):
     return {"text": calendar_file(_present(row), job["title"]), "filename": "interview.ics"}
 
 
-# ---------- the candidate outbox (HR copies each message and sends it) ----------
+# ---------- the candidate outbox (HR presses Send, or copies each message and sends it) ----------
 
 def outbox(hr_id, limit=100):
     if not onboarding.is_hr(hr_id):
         return {"error": "Only HR can see the outbox."}
-    return _rows("""SELECT o.id, o.application_id, a.name AS candidate_name, o.to_email, o.subject, o.body, o.kind, o.created_at, o.sent_at, s.name AS sent_by_name
+    rows = _rows("""SELECT o.id, o.application_id, a.name AS candidate_name, o.to_email, o.subject, o.body, o.kind, o.created_at, o.sent_at,
+                    o.sent_how, o.sending_since, o.send_error, s.name AS sent_by_name
                     FROM candidate_outbox o LEFT JOIN applications a ON a.id = o.application_id LEFT JOIN employees s ON s.id = o.sent_by
                     ORDER BY o.id DESC LIMIT ?""", (limit,))
+    return [mailer.view(r) for r in rows]
 
 
 def mark_sent(hr_id, message_id):
     if not onboarding.is_hr(hr_id):
         return {"error": "Only HR can change the outbox."}
-    rows = _rows("SELECT * FROM candidate_outbox WHERE id = ?", (message_id,))
-    if not rows:
-        return {"error": "No such message."}
-    if rows[0]["sent_at"]:
-        return {"error": "This message is already marked as sent."}
-    conn = db.get_conn()
-    try:
-        with conn:
-            conn.execute("UPDATE candidate_outbox SET sent_at = now_text(), sent_by = ? WHERE id = ?", (hr_id, message_id))
-    finally:
-        conn.close()
-    return {"success": True, "id": message_id}
+    return mailer.mark_by_hand("candidate_outbox", hr_id, message_id)
+
+
+def send(hr_id, message_id, again=False):
+    if not onboarding.is_hr(hr_id):
+        return {"error": "Only HR can send an email."}
+    return mailer.send("candidate_outbox", hr_id, message_id, again)
 
 
 def waiting_messages():
