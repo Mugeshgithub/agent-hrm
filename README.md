@@ -82,7 +82,7 @@ flowchart LR
 - **Every fix is measured:** the eval it targets runs at least 10 times before and after, then the full suite. For example,
   "which requests are pending?" went from 17/20 to 20/20 with the count check.
 - **Unit tests** cover everything that has no AI in it (roles, leave rules, onboarding, retention, the guardrails):
-  177 in `unit_tests.py` plus five more test files, all on Postgres, among them 10 people chatting at the same time and 31 tests of
+  178 in `unit_tests.py` plus five more test files, all on Postgres, among them 10 people chatting at the same time and 31 tests of
   two people acting at the same moment and of the database upgrading itself (`parallel_tests.py`). They run on every push and pull request, with a type check and
   a build of the web app.
 
@@ -123,7 +123,7 @@ cd web && npm install && npm run dev
 Open http://localhost:3000 and choose a person: Emma (employee), Lucas (manager) or Narmadha (HR).
 Without the demo picker, people sign in with their work email and a password they set from a link HR sends them
 (person page, "Send sign-in link"; the email waits in the Outbox). The first HR person gets theirs from the server:
-`python accounts.py link H001`.
+`python accounts.py link H001`, or on a new server with nobody in it, `python accounts.py first-hr "<name>" <email>` ([docs/aws.md](docs/aws.md#go-live)).
 More in [web/README.md](web/README.md).
 
 Labour-law answers also need the labour code loaded and `LABOUR_DB_URL` in `.env` (it can be the same address as `DATABASE_URL`: the app's
