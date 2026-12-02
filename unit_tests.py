@@ -3510,6 +3510,41 @@ def an_employee_asking_about_the_teams_leave_gets_the_fixed_answer_in_their_lang
                  "Mes congés de décembre sont-ils validés ?", "Is there a team lunch on Friday?", "Can my team see my leave?", "", None]:
         assert team_leave.fixed_answer("employee", said) is None, said
 
+# ---------- go-live: the first HR person on a new server's empty database ----------
+
+@test
+def first_hr_person_is_made_only_on_an_empty_database():
+    import accounts
+    import employees as emps
+    import hr_queries
+    import onboarding
+    assert "empty database" in accounts.first_hr("Ana Martin", "ana@example.com", "https://hr.example")["error"]   # the demo staff are here
+    conn = db.get_conn()
+    with conn:
+        conn.execute("TRUNCATE employees RESTART IDENTITY CASCADE")
+    conn.close()
+    assert "email" in accounts.first_hr("Ana Martin", "not-an-email", "https://hr.example")["error"]
+    assert "name" in accounts.first_hr("  ", "ana@example.com", "https://hr.example")["error"]
+    made = accounts.first_hr("  Ana Martin ", " ana@example.com ", "https://hr.example/")
+    assert made["id"] == "H001" and made["link"].startswith("https://hr.example/set-password/"), made
+    person = hr_queries.person("H001")
+    assert (person["name"], person["email"], person["role"], person["active"]) == ("Ana Martin", "ana@example.com", "hr", 1), person
+    assert onboarding.is_hr("H001")
+    conn = db.get_conn()
+    assert conn.execute("SELECT count(*) FROM employees").fetchone()[0] == 1
+    assert conn.execute("SELECT changed_by, new_value FROM employee_changes WHERE emp_id = 'H001'").fetchone()[:] == ("server", "created")
+    assert conn.execute("SELECT count(*) FROM password_links WHERE emp_id = 'H001'").fetchone()[0] == 1
+    assert conn.execute("SELECT count(*) FROM onboarding_steps").fetchone()[0] == 0        # starting today: no onboarding checklist
+    assert conn.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0                  # the link is printed, never queued as an email
+    conn.close()
+    token = made["link"].rsplit("/", 1)[1]
+    assert accounts.set_password(token, "a long enough password 42")["emp_id"] == "H001", "the link sets the password"
+    assert accounts.sign_in("ana@example.com", "a long enough password 42")["emp_id"] == "H001"
+    assert "empty database" in accounts.first_hr("Someone Else", "else@example.com", "https://hr.example")["error"]   # once only
+    assert emps.create_employee("H001", {"name": "Léo Petit", "email": "leo@example.com", "role": "employee", "title": "Sales",
+                                         "department": "Sales", "location": "Paris", "start_date": "2026-01-05"})["id"] == "E001"
+
+
 if __name__ == "__main__":
     failed = 0
     for t in TESTS:

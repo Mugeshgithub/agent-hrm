@@ -51,9 +51,26 @@ infra/tf.sh apply hrm.tfplan
    one), `PISTE_CLIENT_ID`, `PISTE_CLIENT_SECRET`, `PISTE_ENV`. No Langfuse keys until the CV check is done.
 7. Email: the three `CNAME` records of `infra/tf.sh output email_dns_records`, and the link AWS sends to the HR address (`hr_email`). Only that address
    can receive the app's emails until AWS takes SES out of its sandbox (a request in the SES console, before real users).
-8. `deploy/release.sh`, then the go-live steps (their own PR): the law articles, the first HR account, the timers.
+8. `deploy/release.sh`, then the [go-live steps](#go-live): the law articles, the first HR account, the timers.
 9. An outside monitor (UptimeRobot, free) on `https://hr.cognivexai.eu/api/health`: it answers only if the app and its database do. The alarms
    watch the machine and the disk, not the app.
+
+## Go-live
+
+Once, on a new server, in this order. Steps 2 to 4 run in a shell on the server: `aws ssm start-session --target <server_id>` (`infra/tf.sh output server_id`).
+
+1. **Deploy:** `deploy/release.sh`. The API makes the tables when it starts. A production server never gets the demo staff, so nobody can sign in yet.
+2. **The labour code:** `sudo hrm-job python labour_code/sync.py`. The first load adds every article, more than 50, so it ends with "review"
+   and switches nothing: read its log, then `sudo hrm-job python labour_code/sync.py approve`. Until then the assistant says the law
+   database isn't available, and everything else works.
+3. **The first HR person:** `sudo hrm-job python accounts.py first-hr "<name>" <email>`. It works only while nobody exists yet: it makes them
+   (H001, HR) and prints a link to set their password, once, for 7 days. The link is a key to the account: open it, and paste it nowhere. A new
+   one later: `sudo hrm-job python accounts.py link H001`. HR adds everyone else in the app.
+4. **The timers** (law sync 02:30, recruitment 03:30, onboarding 08:00, leave at the start of a year and of a month, Paris time):
+   `sudo systemctl enable --now hrm-law-sync.timer hrm-recruitment.timer hrm-onboarding.timer hrm-year-start.timer hrm-month-end.timer`, then
+   `systemctl list-timers 'hrm-*'` shows the next runs. To stop them: the same with `disable --now`.
+5. **The outside monitor** (item 9 above).
+6. **On the Mac:** `python labour_code/schedule.py remove`: the law sync now runs on the server.
 
 ## Day to day
 
@@ -93,6 +110,6 @@ is not empty. Nothing to make again in `bootstrap`.
 2. Confirm the alert email and the HR address again; GoDaddy: the `A` record `hr` with the new `server_address`, and the three new email `CNAME` records
    (the old three go).
 3. Paste the keys into `hrm/app` again (a new `HRM_SESSION_SECRET` signs everyone out, which is fine).
-4. `deploy/release.sh`, then the go-live steps again: law articles, first HR account, timers.
+4. `deploy/release.sh`, then the [go-live steps](#go-live) again (not 6): law articles, first HR account, timers.
 
 At most 5 rebuilds a week: Let's Encrypt limits the HTTPS certificates of one name. A shutdown does not stop the Free plan's end date.

@@ -419,3 +419,11 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Cost:** reminders wait for a click; SES's sandbox reaches checked addresses only; bounces are not in the app.
 - **Change it when:** reminders are missed because nobody clicked, or real users come (leave the sandbox).
 - **Measured:** 13 rules of mailer.py broken on purpose, 13 caught by the tests; 6 people acting on one email at once sent it once at most.
+
+### 58. Go-live: the first HR person made on the server (PR #94, 2026-12-03)
+- **Chose:** `python accounts.py first-hr "<name>" <email>` ([accounts.py](../accounts.py)): only on a database with nobody in it, it makes H001 (HR) and prints a one-time link to set the password; the go-live steps in order in [docs/aws.md](aws.md#go-live).
+- **Not chosen:** the demo staff on the server (made-up people stay refused in production); an HR person written in Terraform or a secret (a person's data in infrastructure files); emailing the link (nobody exists yet to press Send).
+- **Why:** a production server never gets the demo staff, and `accounts.py link` needs a person who already exists: nobody could sign in.
+- **Cost:** whoever runs the command on the server sees the link; it works once, for 7 days.
+- **Change it when:** a second company is hosted (one database per company, or a sign-up flow).
+- **Measured:** 4 rules broken on purpose, 4 caught by the test; the command run on an empty production-mode database made one HR person, then refused.

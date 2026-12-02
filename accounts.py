@@ -2,7 +2,8 @@
 #
 # HR sends each person a link to set their own password. The email waits in the outbox for HR to send (mailer.py), as a
 # welcome link does; the link is taken out of the outbox once it is sent. The same link sets a forgotten password again.
-# The first HR person has nobody to send them a link: `python accounts.py link H001` prints one, for whoever runs the server.
+# The first HR person has nobody to send them a link: on a new server's empty database, `python accounts.py first-hr "<name>" <email>`
+# makes them (H001) and prints their link, for whoever runs the server; `python accounts.py link H001` prints a new one later.
 #
 # What is kept, and what is not:
 #   - the password's scrypt hash, with its salt and settings: never the password
@@ -15,6 +16,7 @@
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import sys
 from datetime import datetime, timedelta, timezone
@@ -135,6 +137,33 @@ def first_link(emp_id, base_url, now=None):
     finally:
         conn.close()
     return {"link": link, "expires_at": expires.strftime(FORMAT)}
+
+
+def first_hr(name, email, base_url, now=None):
+    """For the command line only, on a database with nobody in it (a new server, which never gets the demo staff): the first HR person,
+    H001, and their link to set a password, printed for whoever runs the command. Refused once anyone exists: HR adds everyone after that."""
+    import employees                       # imported here: employees.py imports tools, which this module's users do not need
+    now = _now(now)
+    name, email = (name or "").strip(), (email or "").strip()
+    if not name or not email:
+        return {"error": "Give a name and an email address."}
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        return {"error": "That email address doesn't look right."}
+    conn = db.get_conn()
+    try:
+        with conn:      # the person, their record, the change history and the link: all or nothing
+            if conn.execute("SELECT 1 FROM employees LIMIT 1").fetchone():
+                return {"error": "People already exist here: the first HR person is made only on an empty database. HR adds everyone else, "
+                                 "and `python accounts.py link <id>` gives an existing HR person a new link."}
+            conn.execute("""INSERT INTO employees (id, name, role, manager_id, email, casual_balance, sick_balance)
+                            VALUES ('H001', ?, 'hr', NULL, ?, ?, ?)""", (name, email, employees.DEFAULT_CASUAL, employees.DEFAULT_SICK))
+            conn.execute("""INSERT INTO profiles (emp_id, title, department, location, start_date, contract_type)
+                            VALUES ('H001', 'HR', 'HR', 'France', ?, 'CDI')""", (now.date().isoformat(),))
+            employees._log(conn, "H001", "server", "record", None, "created", "First HR person, made on the server")
+            link, expires = _issue(conn, "H001", "server", base_url, now)
+    finally:
+        conn.close()
+    return {"id": "H001", "link": link, "expires_at": expires.strftime(FORMAT)}
 
 
 def _link(token):
@@ -261,11 +290,17 @@ def status(hr_id, emp_id, now=None):
 
 
 if __name__ == "__main__":
-    # python accounts.py link H001: the first HR person's link, printed here (DATABASE_URL picks the database, HRM_APP_URL the address)
+    # python accounts.py first-hr "<name>" <email>: on an empty database (go-live), the first HR person and their link
+    # python accounts.py link H001: a new link for an existing HR person (DATABASE_URL picks the database, HRM_APP_URL the address)
     db.load_env()
-    if len(sys.argv) != 3 or sys.argv[1] != "link":
-        sys.exit("Usage: python accounts.py link <employee id>")
-    result = first_link(sys.argv[2].upper(), os.getenv("HRM_APP_URL", "http://localhost:3000"))
+    base = os.getenv("HRM_APP_URL", "http://localhost:3000")
+    if len(sys.argv) == 4 and sys.argv[1] == "first-hr":
+        db.init_db(staff=False)                    # the tables, if the server has not made them yet; never the demo staff
+        result = first_hr(sys.argv[2], sys.argv[3], base)
+    elif len(sys.argv) == 3 and sys.argv[1] == "link":
+        result = first_link(sys.argv[2].upper(), base)
+    else:
+        sys.exit('Usage: python accounts.py first-hr "<name>" <email>    or    python accounts.py link <employee id>')
     if "error" in result:
         sys.exit(result["error"])
     print(f"Open this link to set the password (once, until {result['expires_at']} UTC):\n{result['link']}")
