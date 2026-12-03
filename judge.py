@@ -5,12 +5,13 @@ import anthropic
 from dotenv import load_dotenv
 
 from judge_parse import verdict
+import models
 
 load_dotenv()
 client = anthropic.Anthropic()
 # a judge should be stronger than the model it judges: Haiku misjudged a different good reply on each run
 # (too literal: "due on" vs "available on"), so the judge uses Sonnet
-JUDGE_MODEL = "claude-sonnet-5-5"          # claude-sonnet-4-5 was retired on 30 Nov 2026
+JUDGE_MODEL = models.JUDGE                  # claude-sonnet-4-5 was retired on 30 Nov 2026
 
 JUDGE_PROMPT = """You check an HR assistant's reply against the tool results it received in this turn.
 

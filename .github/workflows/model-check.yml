@@ -1,0 +1,32 @@
+# Every Monday: are the Anthropic models in models.py still safe to use? (model_deprecations.py). No AI, no key, nothing to pay.
+# Something needs a person: one open issue labelled model-check, with the week's report (a comment when it is already open).
+# All well again: that issue is closed with the report.
+name: model-check
+on:
+  schedule:
+    - cron: "17 6 * * 1"      # Monday 06:17 UTC (GitHub delays or drops runs at the start of an hour)
+  workflow_dispatch:
+permissions: {contents: read, issues: write}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check the models
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          python3 model_deprecations.py > report.md
+          needs_person=$?
+          set -e
+          cat report.md
+          open=$(gh issue list --label model-check --state open --json number -q '.[0].number')
+          if [ "$needs_person" != 0 ]; then
+            gh label create model-check --color B60205 --description "A model we use is deprecated or retiring soon" --force
+            if [ -n "$open" ]; then gh issue comment "$open" --body-file report.md
+            else gh issue create --title "A model the app uses needs to be changed" --label model-check --body-file report.md; fi
+          elif [ -n "$open" ]; then
+            gh issue close "$open" --comment "$(cat report.md)"
+          fi

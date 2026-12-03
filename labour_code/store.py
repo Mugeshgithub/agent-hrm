@@ -1,14 +1,18 @@
 # labour_code/store.py: load chunks + embeddings into Postgres (pgvector) for hybrid search
 import json
 import os
+import sys
 
 import psycopg
 from dotenv import load_dotenv
 from openai import OpenAI
 
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # the repo root, for models.py (appended: nothing here is shadowed)
+import models  # noqa: E402
+
 load_dotenv()
 DB_URL = os.environ["LABOUR_DB_URL"]
-MODEL = "text-embedding-3-small"   # 1,536 numbers per text; works across French and English
+MODEL = models.EMBEDDINGS   # 1,536 numbers per text; works across French and English
 BATCH = 100
 client = OpenAI()
 

@@ -115,9 +115,10 @@ QUARANTINE = {
 FULL = "full"
 # files whose change touches every answer: the full suite
 FULL_FILES = {"judge.py", "judge_parse.py", "eval_retry.py", "eval_patterns.py", "requirements.txt", "memory.py", "conversations.py", "db.py", "migrate.py",
-              "data.py", "demo_data.py"}
+              "data.py", "demo_data.py",
+              "models.py"}                       # a model changes every answer
 # files that change no answer of the assistant: no evals at all
-NO_EVALS = re.compile(r"^(?:docs/|web/|README\.md$|NOTES\.md$|\.vscode/|.*_tests\.py$|unit_tests\.py$|eval_tiers\.py$|generate_people\.py$|testdb\.py$|docker-compose\.yml$)")
+NO_EVALS = re.compile(r"^(?:docs/|web/|README\.md$|NOTES\.md$|\.vscode/|.*_tests\.py$|unit_tests\.py$|eval_tiers\.py$|generate_people\.py$|testdb\.py$|docker-compose\.yml$|model_deprecations\.py$|\.github/workflows/model-check\.yml$)")
 FILE_AREAS = {
     "tools.py": {"leave"}, "booking_first.py": {"leave"}, "existing_first.py": {"leave"}, "approval_first.py": {"leave"}, "approval_balance.py": {"leave"},
     "confirm_batch.py": {"leave"}, "leave_admin.py": {"leave"}, "leave_jobs.py": {"leave"}, "hr_queries.py": {"leave"},

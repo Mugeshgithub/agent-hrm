@@ -3510,6 +3510,41 @@ def an_employee_asking_about_the_teams_leave_gets_the_fixed_answer_in_their_lang
                  "Mes congés de décembre sont-ils validés ?", "Is there a team lunch on Friday?", "Can my team see my leave?", "", None]:
         assert team_leave.fixed_answer("employee", said) is None, said
 
+# ---------- the weekly model check (model_deprecations.py) ----------
+
+@test
+def model_check_reads_the_deprecation_page():
+    import model_deprecations as md
+    page = """
+| API model name | Current state | Deprecated | Tentative retirement date |
+|:--|:--|:--|:--|
+| claude-sonnet-5-5 | Active | N/A | Not sooner than September 28, 2027 |
+| claude-haiku-5-5 | Active | N/A | Not sooner than October 7, 2027 |
+| claude-haiku-4-5-20251001 | Active | N/A | Not sooner than October 15, 2026 |
+| `claude-sonnet-4-5-20250929` | Retired | September 30, 2026 | November 30, 2026 |
+| claude-opus-5 | Deprecated | November 2, 2026 | February 2, 2027 |
+| claude-3-haiku-20240307 | Retired | February 19, 2026 | April 20, 2026 |
+"""
+    today = date(2026, 12, 3)
+    ok = {"assistant": "claude-haiku-5-5", "judge": "claude-sonnet-5-5"}
+    assert md.problems(page, ok, today) == []
+    assert "are active" in md.report([], ok, today)
+    found = {use: what for use, _, what in md.problems(page, {"a": "claude-haiku-4-5", "b": "claude-sonnet-4-5", "c": "claude-opus-5",
+                                                                "d": "claude-haiku-9", "e": "claude-sonnet-5"}, today)}
+    assert "49 days ago" in found["a"], found                      # a "not sooner than" date already past: plan the move
+    assert found["b"].startswith("Retired") and found["c"].startswith("Deprecated"), found
+    assert "not on the deprecation page" in found["d"], found      # a name the page doesn't know
+    assert "not on the deprecation page" in found["e"], found      # claude-sonnet-5 is not claude-sonnet-5-5: only a date may follow the name
+    near = md.problems(page, {"j": "claude-sonnet-5-5"}, date(2027, 7, 1))
+    assert len(near) == 1 and "in 89 days" in near[0][2], near    # within 90 days of the date: warned before, not on the day
+    assert md.problems(page, {"j": "claude-sonnet-5-5"}, date(2027, 6, 29)) == []
+    unreadable = md.problems("<html>a new page layout</html>", ok, today)
+    assert len(unreadable) == 1 and "no table" in unreadable[0][2]      # silence is never "all is well"
+    import models
+    assert set(models.ANTHROPIC.values()) <= {models.ASSISTANT, models.GROUNDING, models.DOCUMENTS, models.LAW_SEARCH, models.LAW_SYNC,
+                                               models.JUDGE} and models.ANTHROPIC["judge"] == models.JUDGE
+
+
 # ---------- go-live: the first HR person on a new server's empty database ----------
 
 @test
