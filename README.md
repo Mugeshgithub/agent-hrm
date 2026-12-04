@@ -91,7 +91,7 @@ flowchart LR
 - **AI:** Anthropic API (Claude Haiku 4.5 for the assistant, Haiku 5.5 for the policy check, Sonnet 4.5 as the eval
   judge), OpenAI embeddings, Langfuse tracing (optional).
 - **Backend:** Python 3.13, FastAPI, Postgres with pgvector (one database: the app and the labour code), pypdf.
-- **Frontend:** Next.js 14, React 18, TypeScript, Tailwind CSS.
+- **Frontend:** Next.js 14, React 18, TypeScript, Tailwind CSS. A visitor at `/` sees the product page (French, `/en` in English); a signed-in person sees the app.
 - **CI:** GitHub Actions.
 
 ## Run it locally

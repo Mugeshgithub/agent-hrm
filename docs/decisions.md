@@ -435,3 +435,10 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Cost:** it depends on the page's layout. A page it can't read opens the issue too, so a new layout is noticed, not missed.
 - **Change it when:** Anthropic publishes retirement dates in an API.
 - **Measured:** the real page on 3 Dec 2026: Haiku 4.5 flagged in its 4 uses ("not sooner than 15 Oct 2026", 49 days ago), Haiku 5.5 and Sonnet 5.5 fine. 5 rules broken on purpose, 5 caught. No model changed: the app answers as before.
+
+### 61. A public product page at hr.cognivexai.eu, in French and English (PR #97, 2026-12-04)
+- **Chose:** a static page in the web app: `/` for a visitor (middleware.ts reads only whether the session cookie exists; the API still checks it), `/en`, a legal notice and a privacy page in both languages. French pages have their own root layout so they say `lang="fr"`. "Create your account" opens an email to us. Every claim is something the app does today ([web/lib/site.ts](../web/lib/site.ts)).
+- **Not chosen:** a waiting-list form (it would store personal data before sign-up has its privacy notice and retention); the agency site on Vercel (a second codebase); prices (not decided).
+- **Why:** the address opened straight on the sign-in page, with nothing for a company that wants to know what it is.
+- **Cost:** two root layouts, so moving between a French page and the app reloads the page; the publisher's details are empty until filled in, and the page says "à compléter" until then.
+- **Change it when:** self-serve sign-up exists (the button then opens it), or prices are decided.
