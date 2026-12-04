@@ -76,11 +76,11 @@ policy_gaps.EMBED = lambda text: embed_texts([text])[0]   # to group similar que
 collective_agreement.EMBED_MANY = embed_texts            # to index the collective agreement and search it
 MODEL = models.ASSISTANT
 
-# Haiku 4.5 prices in dollars per million tokens (check the pricing page if they change)
-PRICE_IN = 1.00
-PRICE_OUT = 5.00
-PRICE_CACHE_WRITE = 1.25   # first time a prefix is cached
-PRICE_CACHE_READ = 0.10    # every reuse after that
+# Haiku 5.5 prices in dollars per million tokens, for prompts up to 100K tokens (ours are under 30K; check the pricing page if they change)
+PRICE_IN = 0.10
+PRICE_OUT = 0.50
+PRICE_CACHE_WRITE = 0.125  # first time a prefix is cached (1.25x)
+PRICE_CACHE_READ = 0.01    # every reuse after that (0.1x)
 
 # the grounding check of policy answers (policy_grounding.py): on 41 labelled replies x10 it flagged no good reply (0/210) and missed 4 of 200 bad ones,
 # about 1.2 s and $0.0002 a check. Low effort flagged good replies (8/210), Sonnet 5.5 more (13/210). Its own client: 10 s and one retry, then the
@@ -983,6 +983,22 @@ def run_tool(name, tool_input):
     return {"error": f"Unknown tool {name}"}
 
 
+def earlier_replies(messages):
+    """The text of every assistant reply already in the conversation (saved replies reloaded from the database included)."""
+    out = []
+    for m in messages:
+        if m["role"] != "assistant":
+            continue
+        content = m["content"]
+        blocks = [content] if isinstance(content, str) else [b.get("text", "") if isinstance(b, dict) else getattr(b, "text", "") or ""
+                                                             for b in content if (b.get("type") if isinstance(b, dict) else b.type) == "text"]
+        out += [t for t in blocks if t]
+    return out
+
+
+REFUSED = "I can't help with that one here. If it's about your work, please ask it another way, or contact HR."
+
+
 def fixed_reply(reply, messages, user_text):
     """Answer without calling the model: a guard in code decided the answer. It is part of the conversation and saved like any other."""
     c = convo()
@@ -997,7 +1013,8 @@ def candidate_model(system, messages, tools):
     """One model call for the candidate assistant (candidate_assistant.py): its own prompt, its own three tools, nothing of the employee agent."""
     response = client.messages.create(
         model=MODEL,
-        max_tokens=700,
+        max_tokens=950,             # Haiku 5.5 counts the same text as about 30% more tokens than 4.5 (700 before)
+        **models.settings(models.ASSISTANT_EFFORT),
         system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
         tools=tools,
         messages=with_cache_marker(messages),
@@ -1017,7 +1034,10 @@ def summary_model(system, user):
     """One model call for an application summary (application_summary.py): a prompt and the text, NO tools, so nothing in a CV can make it do anything.
     The CV is not sent to Langfuse: this call is left out of the trace."""
     with tracing.private_call():
-        response = client.messages.create(model=MODEL, max_tokens=3000, temperature=0, system=system, messages=[{"role": "user", "content": user}])
+        # Haiku 5.5 thinks here (its default): with no thinking it quoted "Languages: French." as proof of fluent English (3/3), with thinking
+        # 3/3 right, like Haiku 4.5. Safe: one call, no history, so no earlier turn can change. max_tokens leaves room for the thinking.
+        response = client.messages.create(model=MODEL, max_tokens=8000, output_config={"effort": "medium"}, system=system,
+                                          messages=[{"role": "user", "content": user}])
     record_usage(response)
     return "".join(b.text for b in response.content if b.type == "text")
 
@@ -1102,6 +1122,7 @@ def answer_turn(user_text):
         last_turn["type_question"] = None   # set when a booking needs the person to say which kind of leave (leave_type_ask.py)
         # the search results already in this conversation (search_first.py): an answer from them is checked against them, like this turn's
         earlier = search_first.earlier_results(messages)
+        said_before = earlier_replies(messages)   # their figures may not come back as plain numbers ("the 12 I quoted earlier"): number_guard.py
         last_turn["earlier_sources"] = []
         last_turn["escalated"] = None             # the reply sensitive.escalate gave, when the model called escalate_to_hr
 
@@ -1130,7 +1151,8 @@ def answer_turn(user_text):
             calls_this_message += 1
             response = client.messages.create(
                 model=MODEL,
-                max_tokens=1024,
+                max_tokens=1400,        # Haiku 5.5 counts the same text as about 30% more tokens than 4.5 (1024 before)
+                **models.settings(models.ASSISTANT_EFFORT),
                 system=system_prompt_for(me) + (
                     [{"type": "text", "text": f"Summary of earlier conversations: {summary}"}]
                     if summary else []
@@ -1139,6 +1161,11 @@ def answer_turn(user_text):
                 messages=with_cache_marker(messages),   # cache the conversation so far
             )
             record_usage(response)
+            # Haiku 5.5's safety check declined the request (an HTTP 200, stop_reason "refusal"; benign text can trigger it). What it wrote is not
+            # kept, and the person gets a fixed answer pointing to HR, saved like any other reply.
+            if response.stop_reason == "refusal":
+                print(f"  [refusal] the model declined ({getattr(getattr(response, 'stop_details', None), 'category', None)}): fixed answer")
+                return fixed_reply(REFUSED, messages, user_text)
             # plain dicts, as they are saved and loaded again (conversations.py): the next request sends the same bytes, so the cached prefix still matches
             messages.append({"role": "assistant", "content": [b.model_dump(exclude_none=True) for b in response.content]})
 
@@ -1266,9 +1293,9 @@ def answer_turn(user_text):
 
                 # guardrail in code: never show a number of days or an amount that no tool returned in this turn, or the earlier search the answer rests on (number_guard.py).
                 # One retry with the tools' own figures, then the sentence is replaced by them.
-                action, shown = number_guard.review(reply, sources, user_text, number_retry_used)
+                action, shown = number_guard.review(reply, sources, user_text, number_retry_used, said_before)
                 if action != "ok":
-                    figures = number_guard.ungrounded(reply, sources, user_text)
+                    figures = number_guard.ungrounded(reply, sources, user_text, said_before)
                     print(f"  [guard] {figures} was not returned by any tool in this turn")
                 if action == "retry":
                     number_retry_used = True

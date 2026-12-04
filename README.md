@@ -82,14 +82,14 @@ flowchart LR
 - **Every fix is measured:** the eval it targets runs at least 10 times before and after, then the full suite. For example,
   "which requests are pending?" went from 17/20 to 20/20 with the count check.
 - **Unit tests** cover everything that has no AI in it (roles, leave rules, onboarding, retention, the guardrails):
-  179 in `unit_tests.py` plus five more test files, all on Postgres, among them 10 people chatting at the same time and 31 tests of
+  181 in `unit_tests.py` plus five more test files, all on Postgres, among them 10 people chatting at the same time and 31 tests of
   two people acting at the same moment and of the database upgrading itself (`parallel_tests.py`). They run on every push and pull request, with a type check and
   a build of the web app.
 
 ## Tech stack
 
-- **AI:** Anthropic API (Claude Haiku 4.5 for the assistant, Haiku 5.5 for the policy check, Sonnet 4.5 as the eval
-  judge), OpenAI embeddings, Langfuse tracing (optional).
+- **AI:** Anthropic API (Claude Haiku 5.5 for the assistant and the policy check, Sonnet 5.5 as the eval judge; all
+  named in [models.py](models.py)), OpenAI embeddings, Langfuse tracing (optional).
 - **Backend:** Python 3.13, FastAPI, Postgres with pgvector (one database: the app and the labour code), pypdf.
 - **Frontend:** Next.js 14, React 18, TypeScript, Tailwind CSS. A visitor at `/` sees the product page (French, `/en` in English); a signed-in person sees the app.
 - **CI:** GitHub Actions.

@@ -1,4 +1,5 @@
 # memory.py: saves chat messages so conversations survive restarts
+import models
 from db import get_conn
 
 
@@ -72,11 +73,16 @@ def build_context(employee_id, client, model, keep=10):
         text = f"Previous summary: {summary}\n\nNew messages:\n{transcript}" if summary else transcript
         response = client.messages.create(
             model=model,
-            max_tokens=200,
+            max_tokens=300,
+            **models.settings(models.SMALL_EFFORT),
             system=SUMMARY_PROMPT,
             messages=[{"role": "user", "content": text}],
         )
-        summary = "".join(b.text for b in response.content if b.type == "text")
+        new_summary = "".join(b.text for b in response.content if b.type == "text").strip()
+        if response.stop_reason == "refusal" or not new_summary:     # Haiku 5.5's safety check declined: keep the old summary, try again next time
+            print("(Summary not updated: the model gave none)")
+            return summary, load_recent(employee_id, keep)
+        summary = new_summary
         print(f"(Summarised {len(new_older)} older messages)")
 
         conn = get_conn()

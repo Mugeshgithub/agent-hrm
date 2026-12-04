@@ -217,7 +217,7 @@ def read_with_claude(kind, data, file_type):
                              "properties": {"readable": {"type": "boolean"}, **READ_FIELDS[kind],
                                             "looks_off": {"type": "boolean"}, "looks_off_reason": {"type": ["string", "null"]}}}}
     response = anthropic.Anthropic().messages.create(
-        model=CLAUDE_MODEL, max_tokens=600, system=READ_PROMPT, tools=[tool],
+        model=CLAUDE_MODEL, max_tokens=800, **models.settings(models.SMALL_EFFORT), system=READ_PROMPT, tools=[tool],
         tool_choice={"type": "tool", "name": "report_document"},
         messages=[{"role": "user", "content": [block, {"type": "text", "text": f"This should be {READ_ASKED[kind]}."}]}])
     return next(b.input for b in response.content if b.type == "tool_use")

@@ -442,3 +442,11 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Why:** the address opened straight on the sign-in page, with nothing for a company that wants to know what it is.
 - **Cost:** two root layouts, so moving between a French page and the app reloads the page; the legal notice shows the publisher's home address, as the law asks of a sole trader (a domiciliation address can replace it).
 - **Change it when:** self-serve sign-up exists (the button then opens it), or prices are decided.
+
+### 61. The assistant moves to Haiku 5.5, with thinking off (PR #97, 2026-12-04)
+- **Chose:** Haiku 5.5 for the assistant, documents and the law search and sync ([models.py](../models.py)). Thinking off, as on Haiku 4.5, except in single calls with no history (the CV summary). Effort medium for the assistant, low for one-line jobs. No `temperature` (refused). The law re-order answers in a JSON schema and gets 40 candidates, not 20. A refusal by its safety check gets a fixed answer. The number guard also catches an old figure said again as a plain number.
+- **Not chosen:** thinking in the agent loop (no better: 27/28 per run either way, a third slower, and the API refuses a request whose earlier turns changed, as at midnight or once HR uploads the agreement); low effort (51/56 at low and medium alike); a prompt change for the old figure (code first).
+- **Why:** Haiku 4.5's retirement date has passed ("not sooner than 15 Oct 2026"), and Haiku 5.5 costs a tenth ($0.10 / $0.50 per million tokens).
+- **Cost:** a law search takes about 0.3 s more (3.5 s): with 20 candidates "hours of rest between two working days" missed L3131-1 (24th; Haiku 4.5's rewrite put it 15th thanks to the word "heures"), and a hint to keep the unit did not help. The same text is about 30% more tokens (limits raised). The daily $0.50 per person buys about 10 times as many messages.
+- **Change it when:** the guards keep the conversation append-only (then thinking can be tried in the loop), or law searches feel slow (back to 20 candidates, 49/50).
+- **Measured:** core evals with no thinking: an old 12 repeated 3/3 and a CV quote as wrong proof 3/3, both fixed (3/3 pass); law re-order with no format: reasoning in the answer, recall 46-48/50, fixed by the schema; recall with 40 candidates 50/50, 20/20, 14/14 three times.

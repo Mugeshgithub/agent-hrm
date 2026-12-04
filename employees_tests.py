@@ -2447,7 +2447,7 @@ def the_model_gets_only_the_requirements_and_the_text_between_random_markers_and
     # the model is called with a prompt and a text only: no tools exist on this path (checked in the source, the API is not called here)
     source = open(os.path.join(os.path.dirname(__file__) or ".", "agent.py"), encoding="utf-8").read()
     body = source[source.index("def summary_model("):source.index('@observe(name="application-summary"')]
-    assert "tools" not in body.replace("NO tools", "") and "private_call()" in body and "temperature=0" in body
+    assert "tools" not in body.replace("NO tools", "") and "private_call()" in body and "temperature" not in body
     assert "def summary_answer" in source and "capture_input=False, capture_output=False" in source
 
 

@@ -37,6 +37,7 @@ class Figure(NamedTuple):
     text: str          # as written in the reply: "12 days", "€2,540.00"
     start: int
     end: int
+    bare: bool = False # a plain number that repeats a figure of an earlier reply ("the 12 I quoted earlier"): see repeats_in
 
 
 # ---------- reading numbers ----------
@@ -291,18 +292,55 @@ def counts_in(reply, turn_sources, user_text=""):
     return out
 
 
-def ungrounded_figures(reply, turn_sources, user_text=""):
-    """The figures in the reply that no tool returned in this turn (and the person did not write)."""
+def repeats_in(reply, said_before, taken=()):
+    """Plain numbers in the reply ("lower than the 12 I quoted earlier") that are a number of days or an amount an earlier reply stated.
+    Haiku 5.5 corrects itself that way: the right balance, then the old wrong one again (3 of 3 runs, 4 Dec 2026). `taken` are the
+    spans already read as figures. Dates, times and article numbers are not numbers here."""
+    return _plain_numbers(reply, {(f.kind, f.value) for text in said_before for f in figures_in(text)}, taken)
+
+
+_MONTH = r"(?:%s)\b" % "|".join(sorted(_MONTHS, key=len, reverse=True))
+# dates written with the month's name: "3 March", "from 3 to 7 March", "3-7 March", "March 3", "le 1er mars"
+_WORD_DATES = re.compile(r"\b\d{1,2}(?:st|nd|rd|th|er)?(?:\s*(?:-|–|to|and|au|et)\s*\d{1,2}(?:st|nd|rd|th|er)?)?\s+(?:of\s+)?%s|\b%s\s+\d{1,2}\b" % (_MONTH, _MONTH), re.I)
+
+
+def _plain_numbers(reply, before, taken=()):
+    """The plain numbers in the reply whose (kind, value) is in `before`."""
+    if not before:
+        return []
+    blank = lambda m: " " * len(m.group(0))
+    text = _WORD_DATES.sub(blank, _NOT_FIGURES.sub(blank, str(reply or "")))
+    out = []
+    for match in _TOKEN.finditer(text):
+        if any(start < match.end() and match.start() < end for start, end in taken):
+            continue
+        value = _decimal(match.group(0))
+        for kind in ("days", "money"):
+            if value is not None and (kind, value) in before:
+                out.append(Figure(kind, value, match.group(0), match.start(), match.end(), True))
+                break
+    return out
+
+
+def ungrounded_figures(reply, turn_sources, user_text="", said_before=()):
+    """The figures in the reply that no tool returned in this turn (and the person did not write). `said_before`: the text of the earlier
+    replies in this conversation, whose figures may not come back as plain numbers either."""
     numbers, amounts = allowed_figures(turn_sources, user_text)
-    out = [f for f in figures_in(reply) if f.value not in (numbers if f.kind == "days" else amounts)]
-    out += [f for f, allowed in counts_in(reply, turn_sources, user_text) if f.value not in allowed]
+    allowed = lambda f: f.value in (numbers if f.kind == "days" else amounts)
+    found = figures_in(reply)
+    counts = [f for f, ok in counts_in(reply, turn_sources, user_text) if f.value not in ok]
+    out = [f for f in found if not allowed(f)] + counts
+    taken = [(f.start, f.end) for f in found + [f for f, _ in counts_in(reply, turn_sources, user_text)]]
+    if said_before:                     # a plain number is fine when it is anywhere in a tool result, an id included ("request 12")
+        anywhere = set().union(*(_numbers_in(str(s)) for s in turn_sources)) | numbers | amounts
+        out += [f for f in repeats_in(reply, said_before, taken) if f.value not in anywhere]
     return sorted(out, key=lambda f: f.start)
 
 
-def ungrounded(reply, turn_sources, user_text=""):
+def ungrounded(reply, turn_sources, user_text="", said_before=()):
     """The same, as the text of each figure, once each: ["12 days", "€2,540.00"]."""
     seen = []
-    for f in ungrounded_figures(reply, turn_sources, user_text):
+    for f in ungrounded_figures(reply, turn_sources, user_text, said_before):
         if f.text not in seen:
             seen.append(f.text)
     return seen
@@ -400,10 +438,11 @@ def correct(reply, bad_figures, turn_sources):
     """The reply with each sentence that states an unconfirmed figure replaced: by the figures a tool returned (the first such sentence),
     or by "I can't confirm that figure" when no tool returned any. `bad_figures` is ungrounded_figures(). Nothing unconfirmed gets through."""
     bad = {(f.kind, f.value) for f in bad_figures}
+    bare = {(f.kind, f.value) for f in bad_figures if f.bare}
     available = facts(turn_sources)
     reply = _without_stale_lists(reply, bad, available)
     parts = re.split(r"((?<=[.!?])\s+|\n+)", str(reply or ""))
-    given = lambda text: figures_in(text) + [f for f, _ in _count_phrases(text)]
+    given = lambda text: figures_in(text) + [f for f, _ in _count_phrases(text)] + _plain_numbers(text, bare)
     stated = {(f.kind, f.value) for f in given(reply)} - bad                # figures the reply already gives that a tool confirmed
     shown = False
     for i in range(0, len(parts), 2):
@@ -431,12 +470,12 @@ def correct(reply, bad_figures, turn_sources):
     return fixed or NOT_CONFIRMED
 
 
-def review(reply, turn_sources, user_text, retried):
+def review(reply, turn_sources, user_text, retried, said_before=()):
     """What the answer loop does with a finished reply: ("ok", reply) when every figure is confirmed; ("retry", note) the first time one
     is not (the loop sends the note and asks again); ("replaced", fixed reply) when it still is not after that one retry."""
-    unconfirmed = ungrounded_figures(reply, turn_sources, user_text)
+    unconfirmed = ungrounded_figures(reply, turn_sources, user_text, said_before)
     if not unconfirmed:
         return "ok", reply
     if not retried:
-        return "retry", retry_message(ungrounded(reply, turn_sources, user_text), turn_sources)
+        return "retry", retry_message(ungrounded(reply, turn_sources, user_text, said_before), turn_sources)
     return "replaced", correct(reply, unconfirmed, turn_sources)
