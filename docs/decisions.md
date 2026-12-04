@@ -440,5 +440,5 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Chose:** a static page in the web app: `/` for a visitor (middleware.ts reads only whether the session cookie exists; the API still checks it), `/en`, a legal notice and a privacy page in both languages. French pages have their own root layout so they say `lang="fr"`. "Create your account" opens an email to us. Every claim is something the app does today ([web/lib/site.ts](../web/lib/site.ts)).
 - **Not chosen:** a waiting-list form (it would store personal data before sign-up has its privacy notice and retention); the agency site on Vercel (a second codebase); prices (not decided).
 - **Why:** the address opened straight on the sign-in page, with nothing for a company that wants to know what it is.
-- **Cost:** two root layouts, so moving between a French page and the app reloads the page; the publisher's details are empty until filled in, and the page says "à compléter" until then.
+- **Cost:** two root layouts, so moving between a French page and the app reloads the page; the legal notice shows the publisher's home address, as the law asks of a sole trader (a domiciliation address can replace it).
 - **Change it when:** self-serve sign-up exists (the button then opens it), or prices are decided.
