@@ -29,11 +29,12 @@ const field = (value: string | null, lang: Lang) => value ?? missing(lang);
 
 export function LegalNotice({ lang }: { lang: Lang }) {
   const fr = lang === "fr";
+  const optional = (row: [string, string | null]) => (row[1] ? [row] : []);
   const rows: [string, string | null][] = fr
-    ? [["Éditeur", PUBLISHER.name], ["Adresse", PUBLISHER.address], ["Immatriculation", PUBLISHER.registration], ["Capital social", PUBLISHER.capital],
-       ["TVA intracommunautaire", PUBLISHER.vat], ["Directeur de la publication", PUBLISHER.director], ["Contact", PUBLISHER.email]]
-    : [["Publisher", PUBLISHER.name], ["Address", PUBLISHER.address], ["Registration", PUBLISHER.registration], ["Share capital", PUBLISHER.capital],
-       ["EU VAT number", PUBLISHER.vat], ["Publication director", PUBLISHER.director], ["Contact", PUBLISHER.email]];
+    ? [["Éditeur", PUBLISHER.name.fr], ["Adresse", PUBLISHER.address], ["Immatriculation", PUBLISHER.registration], ...optional(["Capital social", PUBLISHER.capital]),
+       ...optional(["TVA intracommunautaire", PUBLISHER.vat]), ["Directeur de la publication", PUBLISHER.director], ["Contact", PUBLISHER.email]]
+    : [["Publisher", PUBLISHER.name.en], ["Address", PUBLISHER.address], ["Registration", PUBLISHER.registration], ...optional(["Share capital", PUBLISHER.capital]),
+       ...optional(["EU VAT number", PUBLISHER.vat]), ["Publication director", PUBLISHER.director], ["Contact", PUBLISHER.email]];
   return (
     <Page lang={lang} other={PATHS[fr ? "en" : "fr"].legal} title={COPY[lang].footer.legal}>
       <Part title={fr ? "Éditeur du site" : "Who publishes this site"}>
@@ -42,7 +43,7 @@ export function LegalNotice({ lang }: { lang: Lang }) {
         </dl>
       </Part>
       <Part title={fr ? "Hébergeur" : "Host"}>
-        <p>{HOST}</p>
+        <p>{HOST[lang]}</p>
       </Part>
       <Part title={fr ? "Propriété intellectuelle" : "Intellectual property"}>
         <p>{fr ? "Les textes du Code du travail cités par l'assistant proviennent de Légifrance et restent la propriété de leurs auteurs. Le reste du site appartient à l'éditeur."

@@ -2,18 +2,22 @@
 // adding one ("ask anything", payroll and self-serve sign-up are not, yet).
 export type Lang = "fr" | "en";
 
-// Who publishes the site (mentions légales). Filled in by the company, never guessed: a field left null shows as missing on the page.
+// Who publishes the site (mentions légales), as given by the publisher, never guessed. A required field left null shows as missing on the
+// page; capital and vat are shown only when set (a sole trader has no share capital).
 export const PUBLISHER = {
-  name: null as string | null,              // company name and legal form, e.g. "CognivexAI SAS"
-  address: null as string | null,
-  registration: null as string | null,      // RCS city and number, or SIREN / SIRET
-  capital: null as string | null,           // share capital, for a company
+  name: { fr: "Cognivexai, Mugesh Murugaiyan, entrepreneur individuel (EI)", en: "Cognivexai, Mugesh Murugaiyan, sole trader (entrepreneur individuel, EI)" },
+  address: "5 rue du Centre, 93160 Noisy-le-Grand, France" as string | null,
+  registration: "SIREN 944 458 710, SIRET 944 458 710 00018" as string | null,
+  capital: null as string | null,           // share capital: a company only
   vat: null as string | null,               // intra-EU VAT number, if any
-  director: null as string | null,          // directeur de la publication
+  director: "Mugesh Murugaiyan" as string | null,
   email: "hr@cognivexai.eu",
 };
 
-export const HOST = "Amazon Web Services EMEA SARL, 38 avenue John F. Kennedy, L-1855 Luxembourg. Servers in the AWS Europe (Stockholm) region.";
+export const HOST = {
+  fr: "Amazon Web Services EMEA SARL, 38 avenue John F. Kennedy, L-1855 Luxembourg. Serveurs dans la région AWS Europe (Stockholm).",
+  en: "Amazon Web Services EMEA SARL, 38 avenue John F. Kennedy, L-1855 Luxembourg. Servers in the AWS Europe (Stockholm) region.",
+};
 
 export const SIGNUP_MAIL = (lang: Lang) =>
   `mailto:${PUBLISHER.email}?subject=${encodeURIComponent(lang === "fr" ? "Créer un compte CognivexAI RH" : "Create a CognivexAI HR account")}`;
