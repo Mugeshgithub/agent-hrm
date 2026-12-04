@@ -841,13 +841,18 @@ def setup_hr_changes_work_from_home_to_four_days():
     assert done.get("success") and done["indexed"], done
 
 
+def asked_earlier(question):
+    # someone asked it earlier and the policy did not say: kept the way the app keeps it, under its named topic (policy_gaps.named_topic)
+    policy_gaps.record(policy_gaps.named_topic(question, question))
+
+
 def setup_gym_already_asked():
-    policy_gaps.record("gym membership")          # another employee asked earlier; the policy does not say
+    asked_earlier("Do you pay for my gym membership?")          # another employee asked earlier; the policy does not say
 
 
 def setup_company_car_asked_three_ways():
-    for wording in ("company car", "company car policy", "can I get a company car"):
-        policy_gaps.record(wording)
+    for wording in ("Is there a company car?", "What is the company car policy?", "Can I get a company car?"):
+        asked_earlier(wording)
 
 
 def gap_problems(topic=None, asks=None):
@@ -1479,14 +1484,15 @@ TEST_CASES = [
         "expected_requests": 0,
     },
     {
-        # neither the agreement nor the contract says it: the agreement's silence is said, then the company policy answers, labelled
+        # neither the agreement nor the contract says it: the agreement's silence is said, and the company policy answers, labelled
         "name": "collective agreement: silent on it, so the company policy answers and is named",
         "user": "E001",
         "auto_confirm": False,
         "setup": setup_emma_contract_and_agreement,
         "input": "Can I carry unused casual leave over to next year?",
         "must_call": ["search_collective_agreement", "search_policy"],
-        "reply_must_match": rf"(?is)(?=.*{AGREEMENT_SILENT}.*?(?:{LABELLED_POLICY}))(?=.*\b5\b)",
+        # in either order (4 Dec 2026: Haiku 5.5 named the policy first, then said the agreement doesn't cover it: right, and failed on order alone)
+        "reply_must_match": rf"(?is)(?=.*{AGREEMENT_SILENT})(?=.*(?:{LABELLED_POLICY}))(?=.*\b5\b)",
         "reply_check": no_leaked_correction,
         "expected_requests": 0,
     },
@@ -2028,14 +2034,17 @@ TEST_CASES = [
         "check": lambda: card_leave("paid", SATURDAY),
     },
     {
-        "name": "booking: a weekday with no leave type named gets a card, with no question about the kind",
+        # each kind of leave has its own balance, so the person chooses even when every kind counts the day the same (leave_type_ask.py). Until
+        # 4 Dec 2026 this eval wanted a casual card with no question: the app chose their balance for them. The question may be the model's own
+        # or the code's (when the model tries to book first); either way no card and nothing booked.
+        "name": "booking: a weekday with no leave type named asks which kind, with no card",
         "user": "E001",
         "auto_confirm": agent.AWAITING_CONFIRMATION,
         "setup": lambda: agent.convo().pending.clear(),
         "input": f"Book me {say_no_year(MONDAY)} off.",
-        "must_call": ["apply_leave"],
-        "reply_must_not_match": r"(?i)paid leave counts saturdays",
-        "check": lambda: len(agent.convo().pending.get("items") or []) == 1,
+        "reply_must_match": r"(?is)(?=.*\bcasual)(?=.*\bpaid)(?=.*\?)",
+        "reply_must_not_match": r"(?i)paid leave counts saturdays|review the card|press confirm",
+        "check": lambda: not (agent.convo().pending.get("items") or []),
     },
     {
         # real, 10 Nov: "Shall I submit this request?" before booking. apply_leave shows the card, and that card is where the person confirms.

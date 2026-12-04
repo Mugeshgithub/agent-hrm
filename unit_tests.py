@@ -2420,17 +2420,21 @@ def dates_that_use_no_days_say_why_and_a_day_that_counts_says_nothing():
 
 
 @test
-def with_no_leave_type_named_and_a_saturday_in_the_dates_the_code_asks_which_kind_before_any_card():
+def with_no_leave_type_named_the_code_asks_which_kind_before_any_card():
     sat, mon, fri = date(2026, 12, 12), date(2026, 12, 7), date(2026, 12, 11)
     q = leave_type_ask.question
     ask = q("paid", sat, sat, [], set())
     assert ask.startswith("Paid leave counts Saturdays, casual leave doesn't") and "Saturday 12 December" in ask and "1 paid day?" in ask, ask
     assert q("casual", sat, sat, [], set()) == ask                                            # whichever the model picked, the person chooses
     assert "6 paid days or 5 casual days" in q("casual", mon, sat, [], set())                  # Monday to Saturday: both count, differently
-    assert q("casual", mon, fri, [], set()) is None and q("paid", mon, fri, [], set()) is None # a weekday range counts the same: no question
+    weekdays = q("casual", mon, fri, [], set())                                                 # a weekday range: the same count, still their balance
+    assert weekdays == q("paid", mon, fri, [], set()) == q("sick", mon, fri, [], set()), weekdays
+    assert weekdays.startswith("Which kind of leave do you want to use for Monday 7 December to Friday 11 December") and "It is 5 days" in weekdays
+    assert "1 day with any" in q("casual", mon, mon, [], set()) and "Cela compte 1 jour" in q("casual", mon, mon, [], set(), True)
+    assert q("casual", mon, fri, [], {"casual"}) is None and q("paid", mon, fri, [], {"casual"}) is None   # named: the count is the same, no question
     assert q("paid", sat, sat, [], {"paid"}) is None and q("casual", mon, sat, [], {"casual"}) is None   # the person named it
     assert q("paid", sat, sat, [], {"casual"}) == ask                                           # named casual, the model picked paid: asked
-    assert q("sick", sat, sat, [], set()) is None                                               # sick leave is not a choice between these two
+    assert q("sick", sat, sat, [], {"sick"}) is None and q("sick", sat, sat, [], set()) == ask   # sick named: booked; nothing named: asked
     assert q("paid", sat, sat, [], set(), True).startswith("Les congés payés comptent le samedi") and "samedi 12 décembre" in q("paid", sat, sat, [], set(), True)
     named = leave_type_ask.types_named
     assert named(["Book it on 12 December", "check for 12 December"]) == set()
@@ -3082,6 +3086,20 @@ def a_refusal_gets_the_fixed_answer_and_no_call_sends_temperature():
     here = os.path.dirname(os.path.abspath(__file__))
     for name in ["agent.py", "memory.py", "documents.py", "employee_files.py", "labour_code/search.py", "labour_code/sync.py", "labour_code/agent_queries.py"]:
         assert "temperature" not in open(os.path.join(here, name), encoding="utf-8").read().replace("no call sends temperature", ""), name
+
+
+@test
+def a_balance_said_in_other_words_gets_the_tools_own_sentence_under_it_and_only_for_a_balance_question():
+    from tools import balance_lines
+    src = [json.dumps({"leave_balance": {"casual": 2, "sick": 5, "paid": 12.5}, "say_as_is": [
+        "Casual leave: 1 day available (2 total, 1 waiting for approval)", "Sick leave: 5 days available", "Paid leave: 12.5 days available"]})]
+    own = "You have 1 casual day available right now. Your total is 2, but 1 day is waiting for approval on a pending request."     # Haiku 5.5, 4 Dec
+    assert balance_lines(src, own, "How many casual days do I have?") == ["Casual leave: 1 day available (2 total, 1 waiting for approval)"]
+    assert balance_lines(src, "**Casual leave: 1 day available (2 total, 1 waiting for approval)**", "How many casual days do I have?") == []   # said as is
+    assert len(balance_lines(src, "Here are your balances.", "What's my balance?")) == 3                             # names no kind: all of them
+    assert balance_lines(src, own, "Book me casual leave on Monday") == []                                           # not a balance question
+    assert balance_lines(src, own, "Combien de jours de congés me reste-t-il ?") == []                              # French: not an English line
+    assert balance_lines([], own, "How many casual days do I have?") == []                                          # no tool result: nothing to add
 
 
 # ---------- named weekdays: the dates fall on the days the person named (named_days.py) ----------

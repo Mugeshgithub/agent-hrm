@@ -63,7 +63,7 @@ import guard_events
 from citations import ungrounded_citations, RETRY_MESSAGE, SAFE_REPLY
 from documents import asks_if_genuine, says_cannot_tell, GENUINE_ANSWER, GENUINE_RETRY
 from tools import (
-    shown_by_app, approvals_on_card,
+    shown_by_app, approvals_on_card, balance_lines,
     get_leave_balance, apply_leave, days_for, days_figures, no_days_reason, today_line, holidays_of, balance_of, clean_days, paid_policy_note,
     get_pending_requests, decide_leave, get_my_requests, get_employee, existing_request, already_requested, when_label,
     get_team_member_balance, cancel_leave, cancel_problem, decide_problem, request_summary,
@@ -73,6 +73,7 @@ from tools import (
 
 client = anthropic.Anthropic()
 policy_gaps.EMBED = lambda text: embed_texts([text])[0]   # to group similar questions by meaning
+policy_gaps.NAME_TOPIC = lambda question: topic_model(policy_gaps.TOPIC_PROMPT, question)   # the question's topic in a few words
 collective_agreement.EMBED_MANY = embed_texts            # to index the collective agreement and search it
 MODEL = models.ASSISTANT
 
@@ -760,14 +761,13 @@ def run_tool(name, tool_input):
             return {"error": f"You already have request {found['id']} ({found['status']}), {found['leave_type']} leave, "
                              f"{when_label(found['start_date'], found['end_date'])}. Nothing was submitted and no confirmation was shown.",
                     "already_requested": already_requested(found)}
-        # ask BEFORE any card: the person did not say which kind of leave and paid and casual leave count these dates differently (a Saturday):
-        # the code asks them, the model never chooses for them (leave_type_ask.py). The question is the reply, written by code.
+        # ask BEFORE any card: the person did not say which kind of leave (each kind has its own balance), or paid and casual leave count these
+        # dates differently (a Saturday): the code asks them, the model never chooses for them (leave_type_ask.py). The question is the reply.
         said, last_reply = person_words()
         if (ask := leave_type_ask.question(tool_input["leave_type"], start, end, holidays_of(me), leave_type_ask.types_named(said, last_reply),
                                            leave_type_ask.french(said[0] if said else ""))):
             last_turn["type_question"] = ask
-            return {"error": "Not booked and no confirmation was shown: the person did not say which kind of leave, and it changes how many days "
-                             "are counted. The app asks them which one."}
+            return {"error": "Not booked and no confirmation was shown: the person did not say which kind of leave. The app asks them which one."}
         # refuse BEFORE asking: a request for no days (a Saturday, a Sunday, a public holiday) never gets a confirmation card it could not pass
         if (why := no_days_reason(tool_input["leave_type"], start, end, holidays_of(me))):
             return {"error": f"{why} Nothing was submitted and no confirmation was shown."}
@@ -1028,6 +1028,14 @@ def candidate_answer(token, text):
     who = f"application-{candidate_assistant.application_id(token)}"
     with propagate_attributes(user_id=who, session_id=who, tags=["candidate", *EXTRA_TAGS], metadata={"model": MODEL}):
         return candidate_assistant.answer(token, text, candidate_model)
+
+
+def topic_model(system, question):
+    """One short call: a question's topic in a few words (policy_gaps.py). Its cost counts in this conversation's."""
+    response = client.messages.create(model=MODEL, max_tokens=40, **models.settings(models.SMALL_EFFORT), system=system,
+                                      messages=[{"role": "user", "content": question}])
+    record_usage(response)
+    return "".join(b.text for b in response.content if b.type == "text")
 
 
 def summary_model(system, user):
@@ -1370,11 +1378,14 @@ def answer_turn(user_text):
 
                 # lines a tool marks shown_by_app ("16 Nov: still waiting for your manager's decision", "2 past requests need a decision") are added
                 # by code under the reply, word for word: the model left them out or reworded them (tools.past_waiting, tools.past_decisions_line)
+                # a balance question: the tool's own sentence for each balance, under the reply when the reply says it in other words (tools.balance_lines)
+                if not pending_action and (lines := balance_lines(turn_sources, reply, user_text)):
+                    reply = reply + "\n\n" + "\n".join(lines)
                 if (lines := shown_by_app(turn_sources, reply)):
                     reply = reply + "\n\n" + "\n".join(lines)
 
                 # the policy does not answer it: keep the question, without a name, for HR (policy_gaps.py)
-                if policy_gaps.record_from_turn(last_turn["policy_searches"], reply):
+                if policy_gaps.record_from_turn(last_turn["policy_searches"], reply, user_text):
                     print("  [policy gap] the question is kept for HR")
                 print(f"\nAgent: {reply}")
                 save_message(me, "assistant", reply)

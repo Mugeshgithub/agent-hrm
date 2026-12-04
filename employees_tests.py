@@ -1235,12 +1235,13 @@ def hr_dismisses_a_gap_for_good_or_marks_it_fixed_and_it_comes_back_if_people_st
 @test
 def a_dismissed_gap_only_absorbs_close_paraphrases_so_it_never_swallows_a_neighbouring_topic():
     reset_gaps()
-    assert policy_gaps.record("company car lease")["new"] and policy_gaps.record("company car insurance")["gap_id"] == 1      # neighbours share a gap while it is open
+    # 3 words of 4 in common: 0.75 with the stand-in embedding, between SAME_TOPIC (0.72) and DISMISSED_SAME (0.78)
+    assert policy_gaps.record("company car lease contract")["new"] and policy_gaps.record("company car lease insurance")["gap_id"] == 1   # neighbours share a gap while it is open
     policy_gaps.close("H001", 1, "dismissed")
-    assert policy_gaps.record("company car lease")["dismissed"] is True                  # the same question: quiet
-    other = policy_gaps.record("company car insurance cover")                            # a neighbour is not the same question
+    assert policy_gaps.record("company car lease contract")["dismissed"] is True          # the same question: quiet
+    other = policy_gaps.record("company car lease insurance")                            # a neighbour is not the same question
     assert other.get("new") is True and other["gap_id"] == 2, other
-    assert [g["topic"] for g in policy_gaps.open_gaps()] == ["company car insurance cover"]
+    assert [g["topic"] for g in policy_gaps.open_gaps()] == ["company car lease insurance"]
 
 
 @test
@@ -1353,6 +1354,34 @@ def recording_a_gap_after_the_answer_can_never_break_the_answer():
         assert policy_gaps.record_from_turn(asked, "The policy doesn't say.") is None            # no exception reaches the person
     finally:
         policy_gaps.record = real
+
+
+@test
+def a_gap_is_kept_under_its_named_topic_without_names_and_under_the_search_words_when_naming_fails():
+    reset_gaps()
+    seen = []
+    def name(question):
+        seen.append(question)
+        return " Gym Membership Reimbursement. "
+    policy_gaps.NAME_TOPIC = name
+    try:
+        asked = [{"query": "Is there any reimbursement for gym or sports classes?", "found": False}]
+        conn = db.get_conn()
+        who = conn.execute("SELECT name FROM employees WHERE id = 'E001'").fetchone()["name"]
+        conn.close()
+        kept = policy_gaps.record_from_turn(asked, "The policy doesn't say.", f"Hi, it's {who} (emma@cognivexai.eu): do you pay for my gym?")
+        assert kept["new"] and [g["topic"] for g in policy_gaps.open_gaps()] == ["gym membership reimbursement"]
+        assert who not in seen[0] and "@" not in seen[0] and "[name]" in seen[0], seen                        # names go before the model sees it
+        assert policy_gaps.named_topic("", "company car") == "company car"                                    # no question: the search words
+        policy_gaps.NAME_TOPIC = lambda q: "I can't name a topic for this question, it is about too many things at once."
+        assert policy_gaps.named_topic("Can I get a car?", "company car") == "company car"                    # not a topic: the search words
+        def broken(q):
+            raise TimeoutError("slow")
+        policy_gaps.NAME_TOPIC = broken
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert policy_gaps.named_topic("Can I get a car?", "company car") == "company car"                # a failed call never loses the gap
+    finally:
+        policy_gaps.NAME_TOPIC = None
 
 
 AGREEMENT = """Article 1 – Notice

@@ -21,11 +21,17 @@ import db
 import onboarding
 
 EMBED = None            # text -> vector; agent.py sets it. None (or an error) means: group by shared words
-SAME_TOPIC = 0.60       # cosine of two question embeddings. Measured on text-embedding-3-small: the assistant's keyword-style rewordings of one question
-                        # 0.62-0.67 ("gym membership" / "reimbursement gym sports classes"), plain paraphrases 0.55-0.79, unrelated topics 0.27 or less
-                        # (a few reach 0.41). Neighbouring topics overlap with paraphrases (company car / company laptop 0.64, paternity / maternity 0.81),
-                        # so no threshold is perfect: the card lists the different wordings it holds, a fixed gap opens again when asked again, and a
-                        # dismissed one only absorbs close paraphrases (DISMISSED_SAME), so a dismissed topic never swallows its neighbour.
+NAME_TOPIC = None       # question -> its topic in 2 to 4 words; agent.py sets it. None (or an error) means: the assistant's search words, as before
+# Why a topic of its own: grouping on the assistant's search words held only while the model wrote keyword-style searches. Haiku 5.5 searches
+# with the whole question, and whole questions do not separate by meaning: same topic 0.48-0.79, neighbouring topics 0.31-0.81 (4 Dec 2026,
+# 10 pairs of each). Named topics: same 0.66-1.00 (most 1.00), neighbours 0.36-0.84.
+SAME_TOPIC = 0.72       # cosine of two named topics. Two cards for one topic is the lesser harm: a merge would hide a different question from HR.
+                        # Still merged at 0.72: paternity / maternity leave length (0.84). Still split: "friday remote work" / "remote work
+                        # frequency" (0.66). The card lists the wordings it holds, a fixed gap opens again when asked again, and a dismissed one only
+                        # absorbs close paraphrases (DISMISSED_SAME), so a dismissed topic never swallows its neighbour.
+TOPIC_PROMPT = ("You name the topic of an employee's question to HR, for grouping questions the company policy does not answer. "
+                "Reply with the topic only: 2 to 4 lowercase English words, the benefit or rule asked about, no verb, no question mark "
+                "(for example: gym membership reimbursement, company car, paternity leave length).")
 DISMISSED_SAME = 0.78
 SAME_WORDS = 0.6        # without an embedding: share of words in common
 DISMISSED_SAME_WORDS = 0.8
@@ -151,13 +157,38 @@ def record(question):
         conn.close()
 
 
-def record_from_turn(searches, reply):
+def named_topic(question, fallback):
+    """The topic HR sees and questions are grouped by: the person's question, without names, named in a few words; `fallback` (the
+    assistant's search words) when there is no question or naming it fails."""
+    text = scrub(question, _known_names_safe()) if str(question or "").strip() else ""
+    if not text or NAME_TOPIC is None:
+        return fallback
+    try:
+        name = " ".join(str(NAME_TOPIC(text) or "").split()).strip(" .?!\"'").lower()[:TOPIC_MAX]
+    except Exception as error:
+        print(f"  [policy gaps] could not name the topic ({type(error).__name__}): the search words are kept")
+        return fallback
+    return name if 2 <= len(name.split()) <= 6 else fallback
+
+
+def _known_names_safe():
+    try:
+        conn = db.get_conn()
+        try:
+            return _known_names(conn)
+        finally:
+            conn.close()
+    except Exception:
+        return ()
+
+
+def record_from_turn(searches, reply, question=None):
     """Called once an answer is final. The answer is already on its way to the person: nothing here may break it."""
     topic = topic_from_turn(searches, reply)
     if topic is None:
         return None
     try:
-        return record(topic)
+        return record(named_topic(question, topic))
     except Exception as error:                  # a full disk or a locked database must not become an error for the person
         print(f"  [policy gaps] could not record the question: {error}")
         return None
