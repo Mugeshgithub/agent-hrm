@@ -427,3 +427,11 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Cost:** whoever runs the command on the server sees the link; it works once, for 7 days.
 - **Change it when:** a second company is hosted (one database per company, or a sign-up flow).
 - **Measured:** 4 rules broken on purpose, 4 caught by the test; the command run on an empty production-mode database made one HR person, then refused.
+
+### 59. Every model in one file, and a weekly check of Anthropic's deprecation page (PR #95, 2026-12-03)
+- **Chose:** [models.py](../models.py) names every model the app and the evals call (it was 9 lines in 7 files); [model_deprecations.py](../model_deprecations.py) reads Anthropic's deprecation page every Monday (a GitHub job, no AI, no key) and opens one issue, labelled `model-check`, when a model we use is Legacy, Deprecated or Retired, retires within 90 days, or isn't on the page.
+- **Not chosen:** Anthropic's emails alone (one inbox, easy to miss); the Models API (it lists models, not retirement dates); a check inside the app (a failed check would have nobody to tell).
+- **Why:** claude-sonnet-4-5 was retired on 30 Nov 2026 and the judge stopped every eval run before anyone noticed (entry 56).
+- **Cost:** it depends on the page's layout. A page it can't read opens the issue too, so a new layout is noticed, not missed.
+- **Change it when:** Anthropic publishes retirement dates in an API.
+- **Measured:** the real page on 3 Dec 2026: Haiku 4.5 flagged in its 4 uses ("not sooner than 15 Oct 2026", 49 days ago), Haiku 5.5 and Sonnet 5.5 fine. 5 rules broken on purpose, 5 caught. No model changed: the app answers as before.

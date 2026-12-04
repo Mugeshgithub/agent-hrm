@@ -24,6 +24,7 @@ from datetime import date
 
 import db
 import file_store
+import models
 import hr_queries
 import onboarding
 from tools import get_employee
@@ -204,7 +205,7 @@ READ_FIELDS = {
 READ_ASKED = {"identity": "an identity document (passport, national ID card or residence permit): the type, the holder's name and the expiry date",
               "bank_details": "bank details (a RIB or bank certificate): the account holder's name and the IBAN",
               "social_security": "a social security certificate or card: the holder's name and the 15-character social security number"}
-CLAUDE_MODEL = "claude-haiku-4-5"
+CLAUDE_MODEL = models.DOCUMENTS
 
 
 def read_with_claude(kind, data, file_type):

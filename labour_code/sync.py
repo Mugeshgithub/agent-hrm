@@ -29,6 +29,9 @@ import chunk
 import legifrance
 from retrieval_cases import CASES, HOLDOUT, SITUATIONS
 
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # the repo root, for models.py (appended: nothing here is shadowed)
+import models  # noqa: E402
+
 SETS = {"tuning": CASES, "held-out": HOLDOUT, "situations": SITUATIONS}
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT_QUERIES = os.path.join(HERE, "agent_queries.json")
@@ -289,7 +292,7 @@ def run_self_check(conn, search, todo, articles, usage):
 
 def question_request(article):
     # the text only, never the number: a question that names the article would find it by its number
-    return {"model": "claude-haiku-4-5", "max_tokens": 80, "temperature": 0, "system": QUESTION_PROMPT,
+    return {"model": models.LAW_SYNC, "max_tokens": 80, "temperature": 0, "system": QUESTION_PROMPT,
             "messages": [{"role": "user", "content": article["texte"][:3000]}]}
 
 

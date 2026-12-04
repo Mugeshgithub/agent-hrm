@@ -14,6 +14,8 @@ from contextlib import contextmanager
 from datetime import date, datetime
 import anthropic
 
+import models
+
 import payslips
 from roles import tools_for, allowed
 from db import init_db
@@ -72,7 +74,7 @@ from tools import (
 client = anthropic.Anthropic()
 policy_gaps.EMBED = lambda text: embed_texts([text])[0]   # to group similar questions by meaning
 collective_agreement.EMBED_MANY = embed_texts            # to index the collective agreement and search it
-MODEL = "claude-haiku-4-5"
+MODEL = models.ASSISTANT
 
 # Haiku 4.5 prices in dollars per million tokens (check the pricing page if they change)
 PRICE_IN = 1.00
@@ -85,7 +87,7 @@ PRICE_CACHE_READ = 0.10    # every reuse after that
 # reply goes out unchecked (logged). 22 Nov, with the policy's silence on a detail (which days) in its prompt: 53 labelled replies x10, no good reply
 # flagged (0/260), every silent-detail reply caught (the CI ones were missed 10/10 before). Dates are no longer exempt (no other check reads them):
 # the sick-leave lapse date given to casual leave went from 4/10 caught to 10/10; 8-9 of 270 bad ones missed over two runs
-GROUNDING_MODEL = "claude-haiku-5-5"
+GROUNDING_MODEL = models.GROUNDING
 GROUNDING_PRICE_IN = 0.10
 GROUNDING_PRICE_OUT = 0.50
 grounding_client = anthropic.Anthropic(timeout=10, max_retries=1)

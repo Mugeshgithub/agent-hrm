@@ -1,6 +1,7 @@
 # labour_code/search.py: vector, keyword and hybrid search over the labour code
 import os
 import re
+import sys
 from functools import lru_cache
 
 import psycopg
@@ -8,11 +9,14 @@ from dotenv import load_dotenv
 from openai import OpenAI
 from psycopg.rows import dict_row
 
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # the repo root, for models.py (appended: nothing here is shadowed)
+import models  # noqa: E402
+
 load_dotenv()
 DB_URL = os.environ["LABOUR_DB_URL"]
 TABLE = os.environ.get("LABOUR_TABLE", "chunks")       # chunks_api: measure the Légifrance load (load_api.py) before it goes live
 assert re.fullmatch(r"[a-z_]+", TABLE), TABLE           # a table name goes into the SQL text, so letters and _ only
-MODEL = "text-embedding-3-small"
+MODEL = models.EMBEDDINGS
 client = OpenAI()
 
 
@@ -99,7 +103,7 @@ REWRITE_PROMPT = (
 def _rewrite(question):
     # the model only prepares the SEARCH; it never answers here
     resp = claude.messages.create(
-        model="claude-haiku-4-5", max_tokens=60, temperature=0, system=REWRITE_PROMPT,
+        model=models.LAW_SEARCH, max_tokens=60, temperature=0, system=REWRITE_PROMPT,
         messages=[{"role": "user", "content": question}],
     )
     return "".join(b.text for b in resp.content if b.type == "text").strip()
@@ -127,7 +131,7 @@ MAX_PARTS = 3
 @lru_cache(maxsize=1000)
 def _split(question):
     resp = claude.messages.create(
-        model="claude-haiku-4-5", max_tokens=100, temperature=0, system=SPLIT_PROMPT,
+        model=models.LAW_SEARCH, max_tokens=100, temperature=0, system=SPLIT_PROMPT,
         messages=[{"role": "user", "content": question}],
     )
     return "".join(b.text for b in resp.content if b.type == "text").strip()
@@ -192,7 +196,7 @@ def rerank(question, rows, snippet=600):
     listing = "\n\n".join(f"[{i}] {r['num']}: {r['text'][:snippet]}" for i, r in enumerate(articles, start=1))
     try:
         resp = claude.messages.create(
-            model="claude-haiku-4-5", max_tokens=150, temperature=0, system=RERANK_PROMPT,
+            model=models.LAW_SEARCH, max_tokens=150, temperature=0, system=RERANK_PROMPT,
             messages=[{"role": "user", "content": f"Question: {question}\n\nCandidates:\n\n{listing}"}],
         )
     except Exception as e:                      # timeout, rate limit, outage: the search order is still a good answer
