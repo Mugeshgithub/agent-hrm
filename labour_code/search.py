@@ -1,4 +1,5 @@
 # labour_code/search.py: vector, keyword and hybrid search over the labour code
+import json
 import os
 import re
 import sys
@@ -103,7 +104,7 @@ REWRITE_PROMPT = (
 def _rewrite(question):
     # the model only prepares the SEARCH; it never answers here
     resp = claude.messages.create(
-        model=models.LAW_SEARCH, max_tokens=60, temperature=0, system=REWRITE_PROMPT,
+        model=models.LAW_SEARCH, max_tokens=90, **models.settings(models.SMALL_EFFORT), system=REWRITE_PROMPT,
         messages=[{"role": "user", "content": question}],
     )
     return "".join(b.text for b in resp.content if b.type == "text").strip()
@@ -131,7 +132,7 @@ MAX_PARTS = 3
 @lru_cache(maxsize=1000)
 def _split(question):
     resp = claude.messages.create(
-        model=models.LAW_SEARCH, max_tokens=100, temperature=0, system=SPLIT_PROMPT,
+        model=models.LAW_SEARCH, max_tokens=150, **models.settings(models.SMALL_EFFORT), system=SPLIT_PROMPT,
         messages=[{"role": "user", "content": question}],
     )
     return "".join(b.text for b in resp.content if b.type == "text").strip()
@@ -178,10 +179,13 @@ RERANK_PROMPT = (
     "Order the candidates by how directly each one ANSWERS the question. "
     "Put first the article that states the rule asked about (the general rule, the number, the definition), "
     "before articles about exceptions, special cases, procedures, sanctions or other kinds of leave. "
-    "Output only the candidate numbers, most relevant first, separated by commas (for example: 4,1,7). "
-    "Include every number exactly once. No explanation."
+    "Give the candidate numbers in \"order\", most relevant first (for example [4, 1, 7]). "
+    "Include every number exactly once."
 )
-POSITIONS = re.compile(r"\s*\d+(\s*,\s*\d+)*\s*")     # "4,1,7" or "4, 1, 7" and nothing else
+# Haiku 5.5 with no format wrote its reasoning into the answer ("2,18,16... Wait, I must include every number. Corrected: 1,2,16..."), prose or
+# "[1,11,3]" on 4 of 84 questions, and the search order was kept: recall fell to 46-48 of 50 (4 Dec 2026). A JSON schema makes the answer a list.
+RERANK_FORMAT = {"type": "json_schema", "schema": {"type": "object", "properties": {"order": {"type": "array", "items": {"type": "integer"}}},
+                                                   "required": ["order"], "additionalProperties": False}}
 
 
 def rerank(question, rows, snippet=600):
@@ -196,19 +200,21 @@ def rerank(question, rows, snippet=600):
     listing = "\n\n".join(f"[{i}] {r['num']}: {r['text'][:snippet]}" for i, r in enumerate(articles, start=1))
     try:
         resp = claude.messages.create(
-            model=models.LAW_SEARCH, max_tokens=150, temperature=0, system=RERANK_PROMPT,
+            model=models.LAW_SEARCH, max_tokens=300, thinking={"type": "disabled"},
+            output_config={"effort": models.SMALL_EFFORT, "format": RERANK_FORMAT}, system=RERANK_PROMPT,
             messages=[{"role": "user", "content": f"Question: {question}\n\nCandidates:\n\n{listing}"}],
         )
     except Exception as e:                      # timeout, rate limit, outage: the search order is still a good answer
         print(f"  [labour search] rerank failed ({type(e).__name__}): search order kept")
         return articles
-    text = "".join(b.text for b in resp.content if b.type == "text")
-    if not POSITIONS.fullmatch(text):           # any other text: its numbers may be parts of "L3141-3", not positions
+    try:
+        positions = json.loads("".join(b.text for b in resp.content if b.type == "text"))["order"]
+        assert all(isinstance(n, int) for n in positions)
+    except Exception:                           # a refusal, a cut-off answer: no list to trust
         print("  [labour search] rerank answer is not a list of positions: search order kept")
         return articles
     order = []
-    for n in text.split(","):                   # ignore numbers out of range and repeats
-        i = int(n)
+    for i in positions:                         # ignore numbers out of range and repeats
         if 1 <= i <= len(articles) and i not in order:
             order.append(i)
     order += [i for i in range(1, len(articles) + 1) if i not in order]   # anything it forgot keeps search order
@@ -229,7 +235,8 @@ def agent_questions(user_question, agent_query):
     return queries, queries[0] if len(queries) == 1 else f"{user_question}\n(search query: {agent_query})"
 
 
-def search_for_agent(conn, user_question, agent_query, k=20):
+def search_for_agent(conn, user_question, agent_query, k=40):
+    # 40 candidates for the re-order, not 20: with Haiku 5.5's rewrite, L3131-1 ("hours of rest between two working days") was 24th (4 Dec 2026)
     # raises EmbeddingFailed when the embedding service is down: the nightly checks and the recall measurements fail then
     # instead of lowering their recall; the assistant catches it and uses keyword_search_for_agent (agent.py)
     # a question about two or three rules also gets one search per rule, all merged before the rerank: one search for

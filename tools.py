@@ -92,6 +92,36 @@ def shown_by_app(turn_sources, reply):
     return out
 
 
+_ASKS_BALANCE = re.compile(r"\b(?:how many|how much|balance|left|remaining|available|do i have)\b", re.I)
+_KIND_WORDS = {"casual": r"casual", "sick": r"sick", "paid": r"paid"}
+_FRENCH_WORDS = re.compile(r"\b(?:combien|jours|congés?|solde|reste|il me|est-ce)\b", re.I)
+
+
+def balance_lines(turn_sources, reply, user_text):
+    """The say_as_is sentences of this turn's get_leave_balance that a balance question's reply does not hold word for word, to be added under
+    it: the reply may say the balance its own way (Haiku 5.5 did, 4 Dec 2026: "You have 1 casual day available right now. Your total is 2..."),
+    the app still shows the one sentence the dashboard uses. Only when the person asked about a balance (not under a booking card), only for the
+    kinds the reply talks about (all of them when it names none), and not in French (the sentence is English)."""
+    import json
+    if not _ASKS_BALANCE.search(str(user_text or "")) or _FRENCH_WORDS.search(str(user_text or "")):
+        return []
+    plain, out = str(reply or "").replace("**", "").lower(), []
+    sentences = []
+    for source in turn_sources:
+        try:
+            result = json.loads(source)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(result, dict):
+            sentences += [s for s in result.get("say_as_is") or [] if s not in sentences]
+    named = [k for k, word in _KIND_WORDS.items() if re.search(rf"\b{word}\b", plain)]
+    for sentence in sentences:
+        kind = next((k for k, label in BALANCE_LABELS.items() if sentence.startswith(label)), None)
+        if (not named or kind in named) and sentence.lower() not in plain:
+            out.append(sentence)
+    return out
+
+
 def balance_of(emp):
     # the three balances of one employee row, the same shape everywhere
     return {kind: clean_days(emp[f"{kind}_balance"]) for kind in LEAVE_TYPES}

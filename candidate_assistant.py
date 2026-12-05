@@ -362,6 +362,9 @@ def answer(token, text, model):
     sources, called, noted, promise_retry, figures_retry, note_retry, lookup_retry = [], [], False, False, False, False, False
     for _ in range(MAX_CALLS):
         response = model(PROMPT, messages, TOOLS)
+        if response.stop_reason == "refusal":          # Haiku 5.5's safety check declined: nothing it wrote is kept, a fixed answer
+            _save(app["id"], text, GAVE_UP)
+            return {"reply": GAVE_UP, "noted": noted, "tools": called}
         messages.append({"role": "assistant", "content": response.content})
         if response.stop_reason != "tool_use":
             reply = "".join(b.text for b in response.content if b.type == "text").strip()

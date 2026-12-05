@@ -292,7 +292,7 @@ def run_self_check(conn, search, todo, articles, usage):
 
 def question_request(article):
     # the text only, never the number: a question that names the article would find it by its number
-    return {"model": models.LAW_SYNC, "max_tokens": 80, "temperature": 0, "system": QUESTION_PROMPT,
+    return {"model": models.LAW_SYNC, "max_tokens": 120, **models.settings(models.SMALL_EFFORT), "system": QUESTION_PROMPT,
             "messages": [{"role": "user", "content": article["texte"][:3000]}]}
 
 

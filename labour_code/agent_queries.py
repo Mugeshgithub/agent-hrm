@@ -11,6 +11,7 @@ sys.path.insert(0, ROOT)                      # to import agent.py from the proj
 sys.path.insert(0, os.path.join(ROOT, "labour_code"))
 
 import agent                                  # same prompt, same tools, same model as production
+import models  # noqa: E402
 from retrieval_cases import CASES, HOLDOUT, SITUATIONS, MULTI
 
 OUT = os.path.join(ROOT, "labour_code", "agent_queries.json")
@@ -19,7 +20,7 @@ OUT = os.path.join(ROOT, "labour_code", "agent_queries.json")
 def agent_query(question):
     # force the labour tool, so we see exactly what the agent would put in its "question" field
     resp = agent.client.messages.create(
-        model=agent.MODEL, max_tokens=200,
+        model=agent.MODEL, max_tokens=300, **models.settings(models.ASSISTANT_EFFORT),
         system=agent.system_prompt_for("E001"),
         tools=agent.tools_for("employee", agent.TOOLS),
         tool_choice={"type": "tool", "name": "search_labour_code"},

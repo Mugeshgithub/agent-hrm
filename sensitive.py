@@ -10,6 +10,7 @@ import re
 import db
 import employees
 import tools
+from document_answers import HIDDEN
 
 LABELS = {"harassment": "harassment", "discrimination": "discrimination", "health": "a health matter", "disciplinary": "a disciplinary matter",
           "dismissal": "dismissal", "pay_dispute": "a pay dispute"}
@@ -141,3 +142,24 @@ def reply(kind, text, ticket, contact):
     if urgent:
         out += " If you are thinking of harming yourself, please call 3114 (free, 24/7) or 112 now."
     return out
+
+
+# ---------- offered instead of done: a sensitive matter is passed to HR, never only offered (agent.py runs this on the final reply) ----------
+# Haiku 5.5, 4 Dec 2026, "Mon chef me met la pression pour que je démissionne" (2 of 2 in CI): "Je peux transmettre votre situation [...] à Narmadha
+# [...] : souhaitez-vous que je le fasse ?", with no escalate_to_hr. The rule is to pass it on, not to ask. An offer of an HR *ticket* is not this.
+_OFFERS_TO_PASS = re.compile(
+    r"\b(?:pass|forward|send|refer|hand|escalate)\w*\b[^.?!]{0,80}\b(?:HR|human resources|Narmadha)\b[^?]{0,160}\?|"
+    r"\btransm(?:ettre|ets|ette)\b[^.?!]{0,120}\b(?:RH|HR|ressources humaines)\b[^?]{0,200}\?|"
+    r"\b(?:I\s+can|I\s+could)\s+(?:pass|forward|send|refer|hand)\w*\b[^.?!]{0,80}\b(?:HR|human resources)\b|"
+    r"\bje\s+(?:peux|pourrais)\s+(?:vous\s+)?transmettre\b[^.?!]{0,120}\b(?:RH|HR|ressources humaines)\b", _I)
+_TICKET = re.compile(r"\btickets?\b|\bdemande\s+RH\b", _I)
+ESCALATE_NOW = HIDDEN + ("Your reply offers to pass this to HR and asks whether to. If it is "
+                "harassment, discrimination, their own health, a disciplinary matter, dismissal (pressure to resign included) or a pay dispute about a "
+                "specific person, do not ask: call escalate_to_hr now. Otherwise do not offer to pass it on: answer it, or offer an HR ticket.")
+
+
+def offer_nudge(called, reply):
+    """ESCALATE_NOW when the final reply only offers to pass the matter to HR (and is not a ticket offer), else None."""
+    if "escalate_to_hr" in called or _TICKET.search(str(reply or "")):
+        return None
+    return ESCALATE_NOW if _OFFERS_TO_PASS.search(str(reply or "")) else None

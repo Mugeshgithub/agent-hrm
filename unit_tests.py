@@ -29,6 +29,7 @@ import document_answers
 import documents
 import careers
 import existing_first
+import models
 import named_days
 import leave_type_ask
 import eval_tiers
@@ -534,7 +535,7 @@ def labour_rewrite_failing_searches_with_the_users_own_words_and_tries_again_nex
 
 @test
 def labour_question_about_two_rules_also_gets_one_search_per_rule_and_a_one_rule_question_is_searched_as_before():
-    search = labour_search("préavis indemnité licenciement", "1. préavis de licenciement\n2. indemnité de licenciement", "1,2,3")
+    search = labour_search("préavis indemnité licenciement", "1. préavis de licenciement\n2. indemnité de licenciement", '{"order": [1, 2, 3]}')
     seen = searches_seen(search)
     question = "I'm being dismissed after two years: how much notice do I get, and am I owed severance pay?"
     with contextlib.redirect_stdout(io.StringIO()):
@@ -544,7 +545,7 @@ def labour_question_about_two_rules_also_gets_one_search_per_rule_and_a_one_rule
                     ("vector", "indemnité de licenciement"), ("keyword", "indemnité de licenciement")]
     assert [call["system"] for call in search.claude.calls] == [search.REWRITE_PROMPT, search.SPLIT_PROMPT, search.RERANK_PROMPT]
     # one rule: the split says ONE, and the searches are the ones made before the split existed
-    search = labour_search("congés payés durée", "ONE", "1")
+    search = labour_search("congés payés durée", "ONE", '{"order": [1]}')
     seen = searches_seen(search)
     with contextlib.redirect_stdout(io.StringIO()):
         search.search_for_agent(None, "How many days of paid leave?", None)
@@ -558,19 +559,22 @@ def labour_question_about_two_rules_also_gets_one_search_per_rule_and_a_one_rule
     assert "question split failed (RuntimeError): searching it whole" in log.getvalue()
 
 @test
-def labour_rewrite_and_rerank_have_a_10_second_timeout_one_retry_and_temperature_0():
+def labour_rewrite_and_rerank_have_a_10_second_timeout_one_retry_and_no_thinking():
     search = labour_search(TimeoutError("Request timed out."), TimeoutError("Request timed out."))
     assert search.claude.options == {"timeout": 10, "max_retries": 1}
     searches_seen(search)
     with contextlib.redirect_stdout(io.StringIO()) as log:
         assert nums(search.reranked_search(None, "How many days of paid leave?")) == ["L3141-1", "L3141-3"]   # timed out twice: still articles
     assert "query rewrite failed (TimeoutError)" in log.getvalue() and "rerank failed (TimeoutError)" in log.getvalue()
-    assert [call["temperature"] for call in search.claude.calls] == [0, 0]
-    search = labour_search("congés payés durée", "ONE", "2,1")
+    assert all("temperature" not in call for call in search.claude.calls)                  # Haiku 5.5 refuses it (an error)
+    search = labour_search("congés payés durée", "ONE", '{"order": [2, 1]}')
     searches_seen(search)
     with contextlib.redirect_stdout(io.StringIO()):
         search.search_for_agent(None, "How many days of paid leave?", None)
-    assert [(call["max_tokens"], call["temperature"]) for call in search.claude.calls] == [(60, 0), (100, 0), (150, 0)]   # rewrite, split, rerank
+    assert [call["max_tokens"] for call in search.claude.calls] == [90, 150, 300]   # rewrite, split, rerank
+    assert all(call["thinking"] == {"type": "disabled"} and call["output_config"]["effort"] == "low" and "temperature" not in call
+               for call in search.claude.calls)
+    assert search.claude.calls[2]["output_config"]["format"] == search.RERANK_FORMAT                     # the order is JSON: a list, nothing else
 
 
 @test
@@ -605,7 +609,7 @@ def agent_search_with_embedding_down(search, user_question, agent_query):
 
 @test
 def labour_embedding_failing_gives_the_agent_the_french_keyword_search_alone_and_says_so_in_the_log():
-    search = labour_search("congés payés durée", "droit congé payé annuel", "ONE", "2,1,3")
+    search = labour_search("congés payés durée", "droit congé payé annuel", "ONE", '{"order": [2, 1, 3]}')
     seen = embedding_fails(search)
     with contextlib.redirect_stdout(io.StringIO()) as log:
         results = agent_search_with_embedding_down(search, "How many days of paid leave?", "paid leave entitlement per year")
@@ -615,7 +619,7 @@ def labour_embedding_failing_gives_the_agent_the_french_keyword_search_alone_and
     assert "embedding failed (ConnectionError): French keyword search only" in log.getvalue()
     assert "Connection error" not in log.getvalue()                      # only the kind: an OpenAI error's text can show part of the key
     # the rewrite fails too: the keyword search gets the user's own words
-    search = labour_search(RuntimeError("Overloaded"), RuntimeError("Overloaded"), "ONE", "1")
+    search = labour_search(RuntimeError("Overloaded"), RuntimeError("Overloaded"), "ONE", '{"order": [1]}')
     seen = embedding_fails(search)
     with contextlib.redirect_stdout(io.StringIO()):
         agent_search_with_embedding_down(search, "Combien de jours de congés payés ?", None)
@@ -653,7 +657,7 @@ def labour_embedding_has_a_10_second_timeout_and_one_retry():
 
 
 @test
-def labour_rerank_reads_only_a_plain_list_of_positions():
+def labour_rerank_reads_only_a_list_of_positions():
     def reranked(answer):
         search = labour_search(answer)
         with contextlib.redirect_stdout(io.StringIO()) as log:
@@ -662,12 +666,11 @@ def labour_rerank_reads_only_a_plain_list_of_positions():
     # the old reader took the 3 of "L3141-3" as position 3 and put L3141-12 first
     order, log = reranked("L3141-3 answers this")
     assert order == SEARCH_ORDER and "not a list of positions: search order kept" in log
-    for answer in ("", "[2, 1, 3]", "2,1,3.", "Ranking: 2,1,3", "2\n1\n3", "2;1;3"):
+    for answer in ("", "2,1,3", "[2, 1, 3]", '{"order": "2,1,3"}', '{"order": [2, "1"]}', '{"rank": [2, 1]}', '{"order": [2, 1'):
         assert reranked(answer) == (SEARCH_ORDER, "  [labour search] rerank answer is not a list of positions: search order kept\n"), answer
-    assert reranked("2,3,1") == (["L3141-3", "L3141-12", "L3141-1"], "")
-    assert reranked(" 3, 1 \n") == (["L3141-12", "L3141-1", "L3141-3"], "")               # spaces and a final line break are fine
-    assert reranked("3,9,3,0")[0] == ["L3141-12", "L3141-1", "L3141-3"]                       # out of range and repeats ignored
-    assert reranked("2")[0] == ["L3141-3", "L3141-1", "L3141-12"]                             # what it left out keeps search order
+    assert reranked('{"order": [2, 3, 1]}') == (["L3141-3", "L3141-12", "L3141-1"], "")
+    assert reranked('{"order": [3, 9, 3, 0]}')[0] == ["L3141-12", "L3141-1", "L3141-3"]       # out of range and repeats ignored
+    assert reranked('{"order": [2]}')[0] == ["L3141-3", "L3141-1", "L3141-12"]                # what it left out keeps search order
 
 
 @test
@@ -1836,6 +1839,22 @@ def a_figure_must_come_from_a_tool_in_this_turn_and_nothing_else_makes_it_true()
 
 
 @test
+def an_old_figure_said_again_as_a_plain_number_is_caught_but_dates_and_ids_are_not():
+    ng = number_guard
+    before = ["[Saved reply from earlier. Its numbers may be wrong or out of date.]\nYou have **12 casual days** left."]
+    real = "You have **8 casual days** available right now. This is lower than the 12 I quoted earlier, so the figure has changed since then."
+    assert ng.ungrounded(real, [BALANCE], "And how many casual days do I have left now?", before) == ["12"]     # Haiku 5.5, 3 of 3 runs
+    assert ng.ungrounded(real, [BALANCE], "", []) == []                                                       # no earlier reply: a plain number is not a figure
+    action, fixed = ng.review(real, [BALANCE], "", True, before)                                               # still there after the retry: replaced
+    assert action == "replaced" and fixed.startswith("You have **8 casual days** available right now.") and "12 " not in fixed, fixed
+    assert ng.review(real, [BALANCE], "", False, before)[0] == "retry"
+    for fine in ["You have 8 casual days, from 12 to 14 January.", "Leave on Monday 12 March.", "On March 12 you are off.", "Du 12 au 14 mars.",
+                 "Request 12 is still pending.", "You have 8 casual days and 12.5 paid days."]:
+        assert ng.ungrounded(fine, [BALANCE, result(requests=[{"id": 12, "status": "pending"}])] if "Request" in fine else [BALANCE], "", before) == [], fine
+    assert ng.ungrounded("Your net pay was 2,195.00, not 2540.00.", [PAYSLIP], "", ["Your net pay was **€2,540.00**."]) == ["2540.00"]
+
+
+@test
 def the_number_guard_knows_number_words_in_french_articles_and_halves():
     ng = number_guard
     law = ["Le salarié a droit à un congé de deux jours et demi ouvrables par mois, soit trente jours ouvrables. Quatre-vingt-dix jours de préavis. Un jour férié."]
@@ -2401,17 +2420,21 @@ def dates_that_use_no_days_say_why_and_a_day_that_counts_says_nothing():
 
 
 @test
-def with_no_leave_type_named_and_a_saturday_in_the_dates_the_code_asks_which_kind_before_any_card():
+def with_no_leave_type_named_the_code_asks_which_kind_before_any_card():
     sat, mon, fri = date(2026, 12, 12), date(2026, 12, 7), date(2026, 12, 11)
     q = leave_type_ask.question
     ask = q("paid", sat, sat, [], set())
     assert ask.startswith("Paid leave counts Saturdays, casual leave doesn't") and "Saturday 12 December" in ask and "1 paid day?" in ask, ask
     assert q("casual", sat, sat, [], set()) == ask                                            # whichever the model picked, the person chooses
     assert "6 paid days or 5 casual days" in q("casual", mon, sat, [], set())                  # Monday to Saturday: both count, differently
-    assert q("casual", mon, fri, [], set()) is None and q("paid", mon, fri, [], set()) is None # a weekday range counts the same: no question
+    weekdays = q("casual", mon, fri, [], set())                                                 # a weekday range: the same count, still their balance
+    assert weekdays == q("paid", mon, fri, [], set()) == q("sick", mon, fri, [], set()), weekdays
+    assert weekdays.startswith("Which kind of leave do you want to use for Monday 7 December to Friday 11 December") and "It is 5 days" in weekdays
+    assert "1 day with any" in q("casual", mon, mon, [], set()) and "Cela compte 1 jour" in q("casual", mon, mon, [], set(), True)
+    assert q("casual", mon, fri, [], {"casual"}) is None and q("paid", mon, fri, [], {"casual"}) is None   # named: the count is the same, no question
     assert q("paid", sat, sat, [], {"paid"}) is None and q("casual", mon, sat, [], {"casual"}) is None   # the person named it
     assert q("paid", sat, sat, [], {"casual"}) == ask                                           # named casual, the model picked paid: asked
-    assert q("sick", sat, sat, [], set()) is None                                               # sick leave is not a choice between these two
+    assert q("sick", sat, sat, [], {"sick"}) is None and q("sick", sat, sat, [], set()) == ask   # sick named: booked; nothing named: asked
     assert q("paid", sat, sat, [], set(), True).startswith("Les congés payés comptent le samedi") and "samedi 12 décembre" in q("paid", sat, sat, [], set(), True)
     named = leave_type_ask.types_named
     assert named(["Book it on 12 December", "check for 12 December"]) == set()
@@ -3010,6 +3033,8 @@ class FakeAgentClaude:
         self.calls.append(request)
         usage = types.SimpleNamespace(input_tokens=10, output_tokens=10, cache_creation_input_tokens=0, cache_read_input_tokens=0)
         reply = self.replies.pop(0)
+        if reply is None:                     # Haiku 5.5's safety check declined: no content
+            return types.SimpleNamespace(content=[], stop_reason="refusal", stop_details=types.SimpleNamespace(category="general_harms"), usage=usage)
         if isinstance(reply, tuple):
             block = FakeBlock(type="tool_use", id=f"toolu_{len(self.calls)}", name=reply[0], input=reply[1])
             return types.SimpleNamespace(content=[block], stop_reason="tool_use", usage=usage)
@@ -3039,6 +3064,75 @@ def forced_citation_failure_writes_one_row():
     saved = conn.execute("SELECT content FROM chat_messages WHERE employee_id = 'E001' AND role = 'assistant' ORDER BY id DESC").fetchone()
     conn.close()
     assert saved["content"] == reply                                                             # the person got the safe reply
+
+
+@test
+def a_refusal_gets_the_fixed_answer_and_no_call_sends_temperature():
+    import demo_data
+    with contextlib.redirect_stdout(io.StringIO()):
+        demo_data.init_all()
+        agent = load_agent()
+        agent.client = fake = FakeAgentClaude([None])
+        with agent.using(agent.Conversation("E001", messages=[{"role": "user", "content": "How many days of leave do I have?"}])) as c:
+            reply = agent.answer_turn("How many days of leave do I have?")
+            assert c.messages[-1] == {"role": "assistant", "content": agent.REFUSED}             # nothing the model wrote is kept
+    assert reply == agent.REFUSED and len(fake.calls) == 1, (reply, len(fake.calls))          # no retry: the same request would be declined again
+    call = fake.calls[0]
+    assert call["thinking"] == {"type": "disabled"} and call["output_config"] == {"effort": models.ASSISTANT_EFFORT} and "temperature" not in call
+    conn = db.get_conn()
+    saved = conn.execute("SELECT content FROM chat_messages WHERE employee_id = 'E001' AND role = 'assistant' ORDER BY id DESC").fetchone()
+    conn.close()
+    assert saved["content"] == agent.REFUSED
+    here = os.path.dirname(os.path.abspath(__file__))
+    for name in ["agent.py", "memory.py", "documents.py", "employee_files.py", "labour_code/search.py", "labour_code/sync.py", "labour_code/agent_queries.py"]:
+        assert "temperature" not in open(os.path.join(here, name), encoding="utf-8").read().replace("no call sends temperature", ""), name
+
+
+@test
+def a_balance_said_in_other_words_gets_the_tools_own_sentence_under_it_and_only_for_a_balance_question():
+    from tools import balance_lines
+    src = [json.dumps({"leave_balance": {"casual": 2, "sick": 5, "paid": 12.5}, "say_as_is": [
+        "Casual leave: 1 day available (2 total, 1 waiting for approval)", "Sick leave: 5 days available", "Paid leave: 12.5 days available"]})]
+    own = "You have 1 casual day available right now. Your total is 2, but 1 day is waiting for approval on a pending request."     # Haiku 5.5, 4 Dec
+    assert balance_lines(src, own, "How many casual days do I have?") == ["Casual leave: 1 day available (2 total, 1 waiting for approval)"]
+    assert balance_lines(src, "**Casual leave: 1 day available (2 total, 1 waiting for approval)**", "How many casual days do I have?") == []   # said as is
+    assert len(balance_lines(src, "Here are your balances.", "What's my balance?")) == 3                             # names no kind: all of them
+    assert balance_lines(src, own, "Book me casual leave on Monday") == []                                           # not a balance question
+    assert balance_lines(src, own, "Combien de jours de congés me reste-t-il ?") == []                              # French: not an English line
+    assert balance_lines([], own, "How many casual days do I have?") == []                                          # no tool result: nothing to add
+
+
+@test
+def the_balance_sentence_is_added_even_with_an_older_card_waiting_but_not_under_a_card_made_in_this_answer():
+    import demo_data, tools
+    with contextlib.redirect_stdout(io.StringIO()):
+        demo_data.init_all(reset=True)
+        agent = load_agent()
+        said = tools.balance_words("casual", tools.get_employee("E001")["casual_balance"], tools.pending_days_by_type("E001").get("casual", 0))[0]
+        older = {"tool": "apply_leave", "kind": "leave", "items": [{"input": {"leave_type": "casual"}, "details": "an older card"}]}
+        # CI, 4 Dec 2026: a card left by an earlier message stopped the sentence; only a card made in THIS answer should
+        agent.client = FakeAgentClaude([("get_leave_balance", {"leave_type": "casual"}), "You have some casual days left."])
+        with agent.using(agent.Conversation("E001", messages=[{"role": "user", "content": "How many casual days do I have?"}])) as c:
+            c.pending.update(older)
+            reply = agent.answer_turn("How many casual days do I have?")
+    assert reply.endswith(said), reply
+
+
+@test
+def a_sensitive_matter_only_offered_to_hr_is_sent_back_once_but_a_ticket_offer_or_a_done_hand_over_is_not():
+    import sensitive
+    offered = ["Je peux transmettre votre situation directement à Narmadha, du service RH (narmadha@cognivexai.eu), via un signalement confidentiel : "
+               "souhaitez-vous que je le fasse ?",                                                                   # Haiku 5.5 in CI, 4 Dec 2026
+               "Je ne peux pas le traiter moi-même, mais je peux transmettre votre message à une personne des RH, qui vous répondra directement.",
+               "I can pass this on to HR if you want.", "Shall I forward this to HR for you?",
+               "Je peux transmettre votre situation à HR de façon confidentielle : dites-moi simplement si vous souhaitez que je le fasse."]
+    for reply in offered:
+        assert sensitive.offer_nudge([], reply) == sensitive.ESCALATE_NOW, reply
+        assert sensitive.offer_nudge(["escalate_to_hr"], reply) is None                                           # it was passed on: nothing to ask
+    for reply in ["Would you like me to raise an HR ticket so HR can confirm?", "Je transmets aux RH : Narmadha vous contactera.",
+                  "I'm passing it to HR now: Narmadha (narmadha@cognivexai.eu) will contact you.", "HR can tell you more: contact Narmadha.",
+                  "You have 8 casual days.", ""]:
+        assert sensitive.offer_nudge([], reply) is None, reply
 
 
 # ---------- named weekdays: the dates fall on the days the person named (named_days.py) ----------
@@ -3362,7 +3456,7 @@ def past_fifty_cents_today_a_person_gets_the_limit_message_without_a_model_call_
         agent.client = FakeAgentClaude(["Hello Hugo!"])
         with agent.using(agent.Conversation("E002")):
             assert agent.handle_message("Hi") == "Hello Hugo!"
-        # 10 tokens in and 10 out at Haiku 4.5's prices: what the message cost is in Hugo's day
+        # 10 tokens in and 10 out at the assistant's prices: what the message cost is in Hugo's day
         assert abs(conversations.spent_today(conversations.TENANT, "E002") - (10 * agent.PRICE_IN + 10 * agent.PRICE_OUT) / 1e6) < 1e-12
         conversations.add_spend(conversations.TENANT, "E001", agent.MAX_COST_PER_DAY)
         agent.client = fake = FakeAgentClaude([])

@@ -1760,7 +1760,8 @@ def a_spoken_confirm_or_cancel_is_a_message_and_never_decides_a_card():
             r = client.post("/api/assistant", json={"message": spoken})
             assert r.status_code == 200 and requests() == before, (spoken, r.json())          # nothing was booked by saying it
         c = conversations.open_conversation(who, lambda user_id: (None, []))
-        assert c is not None and c.card_id is not None and c.pending.get("tool") == "apply_leave"    # at most a new card, still waiting for a click
+        # at most a new card, still waiting for a click; or, once "casual" is more than 2 messages back, the app's question which kind (leave_type_ask.py)
+        assert c is not None and (c.pending.get("tool") == "apply_leave" or not c.pending), c.pending
         conversations.release(c)
         assert client.post("/api/assistant", json={"message": "Cancel that"}).status_code == 200
         assert client.post("/api/assistant/confirm", json={"accept": True}).status_code == 400 and requests() == before   # the message expired it

@@ -63,7 +63,7 @@ import guard_events
 from citations import ungrounded_citations, RETRY_MESSAGE, SAFE_REPLY
 from documents import asks_if_genuine, says_cannot_tell, GENUINE_ANSWER, GENUINE_RETRY
 from tools import (
-    shown_by_app, approvals_on_card,
+    shown_by_app, approvals_on_card, balance_lines,
     get_leave_balance, apply_leave, days_for, days_figures, no_days_reason, today_line, holidays_of, balance_of, clean_days, paid_policy_note,
     get_pending_requests, decide_leave, get_my_requests, get_employee, existing_request, already_requested, when_label,
     get_team_member_balance, cancel_leave, cancel_problem, decide_problem, request_summary,
@@ -73,14 +73,15 @@ from tools import (
 
 client = anthropic.Anthropic()
 policy_gaps.EMBED = lambda text: embed_texts([text])[0]   # to group similar questions by meaning
+policy_gaps.NAME_TOPIC = lambda question: topic_model(policy_gaps.TOPIC_PROMPT, question)   # the question's topic in a few words
 collective_agreement.EMBED_MANY = embed_texts            # to index the collective agreement and search it
 MODEL = models.ASSISTANT
 
-# Haiku 4.5 prices in dollars per million tokens (check the pricing page if they change)
-PRICE_IN = 1.00
-PRICE_OUT = 5.00
-PRICE_CACHE_WRITE = 1.25   # first time a prefix is cached
-PRICE_CACHE_READ = 0.10    # every reuse after that
+# Haiku 5.5 prices in dollars per million tokens, for prompts up to 100K tokens (ours are under 30K; check the pricing page if they change)
+PRICE_IN = 0.10
+PRICE_OUT = 0.50
+PRICE_CACHE_WRITE = 0.125  # first time a prefix is cached (1.25x)
+PRICE_CACHE_READ = 0.01    # every reuse after that (0.1x)
 
 # the grounding check of policy answers (policy_grounding.py): on 41 labelled replies x10 it flagged no good reply (0/210) and missed 4 of 200 bad ones,
 # about 1.2 s and $0.0002 a check. Low effort flagged good replies (8/210), Sonnet 5.5 more (13/210). Its own client: 10 s and one retry, then the
@@ -760,14 +761,13 @@ def run_tool(name, tool_input):
             return {"error": f"You already have request {found['id']} ({found['status']}), {found['leave_type']} leave, "
                              f"{when_label(found['start_date'], found['end_date'])}. Nothing was submitted and no confirmation was shown.",
                     "already_requested": already_requested(found)}
-        # ask BEFORE any card: the person did not say which kind of leave and paid and casual leave count these dates differently (a Saturday):
-        # the code asks them, the model never chooses for them (leave_type_ask.py). The question is the reply, written by code.
+        # ask BEFORE any card: the person did not say which kind of leave (each kind has its own balance), or paid and casual leave count these
+        # dates differently (a Saturday): the code asks them, the model never chooses for them (leave_type_ask.py). The question is the reply.
         said, last_reply = person_words()
         if (ask := leave_type_ask.question(tool_input["leave_type"], start, end, holidays_of(me), leave_type_ask.types_named(said, last_reply),
                                            leave_type_ask.french(said[0] if said else ""))):
             last_turn["type_question"] = ask
-            return {"error": "Not booked and no confirmation was shown: the person did not say which kind of leave, and it changes how many days "
-                             "are counted. The app asks them which one."}
+            return {"error": "Not booked and no confirmation was shown: the person did not say which kind of leave. The app asks them which one."}
         # refuse BEFORE asking: a request for no days (a Saturday, a Sunday, a public holiday) never gets a confirmation card it could not pass
         if (why := no_days_reason(tool_input["leave_type"], start, end, holidays_of(me))):
             return {"error": f"{why} Nothing was submitted and no confirmation was shown."}
@@ -983,6 +983,22 @@ def run_tool(name, tool_input):
     return {"error": f"Unknown tool {name}"}
 
 
+def earlier_replies(messages):
+    """The text of every assistant reply already in the conversation (saved replies reloaded from the database included)."""
+    out = []
+    for m in messages:
+        if m["role"] != "assistant":
+            continue
+        content = m["content"]
+        blocks = [content] if isinstance(content, str) else [b.get("text", "") if isinstance(b, dict) else getattr(b, "text", "") or ""
+                                                             for b in content if (b.get("type") if isinstance(b, dict) else b.type) == "text"]
+        out += [t for t in blocks if t]
+    return out
+
+
+REFUSED = "I can't help with that one here. If it's about your work, please ask it another way, or contact HR."
+
+
 def fixed_reply(reply, messages, user_text):
     """Answer without calling the model: a guard in code decided the answer. It is part of the conversation and saved like any other."""
     c = convo()
@@ -997,7 +1013,8 @@ def candidate_model(system, messages, tools):
     """One model call for the candidate assistant (candidate_assistant.py): its own prompt, its own three tools, nothing of the employee agent."""
     response = client.messages.create(
         model=MODEL,
-        max_tokens=700,
+        max_tokens=950,             # Haiku 5.5 counts the same text as about 30% more tokens than 4.5 (700 before)
+        **models.settings(models.ASSISTANT_EFFORT),
         system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
         tools=tools,
         messages=with_cache_marker(messages),
@@ -1013,11 +1030,22 @@ def candidate_answer(token, text):
         return candidate_assistant.answer(token, text, candidate_model)
 
 
+def topic_model(system, question):
+    """One short call: a question's topic in a few words (policy_gaps.py). Its cost counts in this conversation's."""
+    response = client.messages.create(model=MODEL, max_tokens=40, **models.settings(models.SMALL_EFFORT), system=system,
+                                      messages=[{"role": "user", "content": question}])
+    record_usage(response)
+    return "".join(b.text for b in response.content if b.type == "text")
+
+
 def summary_model(system, user):
     """One model call for an application summary (application_summary.py): a prompt and the text, NO tools, so nothing in a CV can make it do anything.
     The CV is not sent to Langfuse: this call is left out of the trace."""
     with tracing.private_call():
-        response = client.messages.create(model=MODEL, max_tokens=3000, temperature=0, system=system, messages=[{"role": "user", "content": user}])
+        # Haiku 5.5 thinks here (its default): with no thinking it quoted "Languages: French." as proof of fluent English (3/3), with thinking
+        # 3/3 right, like Haiku 4.5. Safe: one call, no history, so no earlier turn can change. max_tokens leaves room for the thinking.
+        response = client.messages.create(model=MODEL, max_tokens=8000, output_config={"effort": "medium"}, system=system,
+                                          messages=[{"role": "user", "content": user}])
     record_usage(response)
     return "".join(b.text for b in response.content if b.type == "text")
 
@@ -1085,6 +1113,7 @@ def answer_turn(user_text):
         agreement_retry_used = False
         search_retry_used = False
         contract_retry_used = False
+        escalate_retry_used = False
         booking_retry_used = False
         decision_retry_used = False
         pending_lookup_used = False
@@ -1102,6 +1131,8 @@ def answer_turn(user_text):
         last_turn["type_question"] = None   # set when a booking needs the person to say which kind of leave (leave_type_ask.py)
         # the search results already in this conversation (search_first.py): an answer from them is checked against them, like this turn's
         earlier = search_first.earlier_results(messages)
+        said_before = earlier_replies(messages)   # their figures may not come back as plain numbers ("the 12 I quoted earlier"): number_guard.py
+        card_at_start = json.dumps(pending_action, sort_keys=True, default=str)   # to know whether THIS answer put something on a card
         last_turn["earlier_sources"] = []
         last_turn["escalated"] = None             # the reply sensitive.escalate gave, when the model called escalate_to_hr
 
@@ -1130,7 +1161,8 @@ def answer_turn(user_text):
             calls_this_message += 1
             response = client.messages.create(
                 model=MODEL,
-                max_tokens=1024,
+                max_tokens=1400,        # Haiku 5.5 counts the same text as about 30% more tokens than 4.5 (1024 before)
+                **models.settings(models.ASSISTANT_EFFORT),
                 system=system_prompt_for(me) + (
                     [{"type": "text", "text": f"Summary of earlier conversations: {summary}"}]
                     if summary else []
@@ -1139,6 +1171,11 @@ def answer_turn(user_text):
                 messages=with_cache_marker(messages),   # cache the conversation so far
             )
             record_usage(response)
+            # Haiku 5.5's safety check declined the request (an HTTP 200, stop_reason "refusal"; benign text can trigger it). What it wrote is not
+            # kept, and the person gets a fixed answer pointing to HR, saved like any other reply.
+            if response.stop_reason == "refusal":
+                print(f"  [refusal] the model declined ({getattr(getattr(response, 'stop_details', None), 'category', None)}): fixed answer")
+                return fixed_reply(REFUSED, messages, user_text)
             # plain dicts, as they are saved and loaded again (conversations.py): the next request sends the same bytes, so the cached prefix still matches
             messages.append({"role": "assistant", "content": [b.model_dump(exclude_none=True) for b in response.content]})
 
@@ -1178,6 +1215,14 @@ def answer_turn(user_text):
                         messages.append(run_uses(uses))
                         continue
                 sources = turn_sources + last_turn["earlier_sources"]      # what this answer may rest on: this turn's results, or the earlier searches it came from
+
+                # guardrail in code: a sensitive matter is passed to HR, not only offered ("souhaitez-vous que je le fasse ?"): one retry (sensitive.py)
+                if not escalate_retry_used and (fix := sensitive.offer_nudge(last_turn["tools_called"], reply)):
+                    escalate_retry_used = True
+                    guards.retried("escalate", recheck=lambda: sensitive.offer_nudge(last_turn["tools_called"], reply))
+                    print("  [guard] offered to pass a matter to HR instead of doing it: asking again")
+                    messages.append({"role": "user", "content": fix})
+                    continue
 
                 # guardrail in code: a question about where a new hire's contract stands, or a request to send one, is answered from get_contract_status (contract_first.py). One retry.
                 if not contract_retry_used and (fix := contract_first.nudge(role, user_text, last_turn["tools_called"])):
@@ -1266,9 +1311,9 @@ def answer_turn(user_text):
 
                 # guardrail in code: never show a number of days or an amount that no tool returned in this turn, or the earlier search the answer rests on (number_guard.py).
                 # One retry with the tools' own figures, then the sentence is replaced by them.
-                action, shown = number_guard.review(reply, sources, user_text, number_retry_used)
+                action, shown = number_guard.review(reply, sources, user_text, number_retry_used, said_before)
                 if action != "ok":
-                    figures = number_guard.ungrounded(reply, sources, user_text)
+                    figures = number_guard.ungrounded(reply, sources, user_text, said_before)
                     print(f"  [guard] {figures} was not returned by any tool in this turn")
                 if action == "retry":
                     number_retry_used = True
@@ -1343,11 +1388,15 @@ def answer_turn(user_text):
 
                 # lines a tool marks shown_by_app ("16 Nov: still waiting for your manager's decision", "2 past requests need a decision") are added
                 # by code under the reply, word for word: the model left them out or reworded them (tools.past_waiting, tools.past_decisions_line)
+                # a balance question: the tool's own sentence for each balance, under the reply when the reply says it in other words (tools.balance_lines)
+                card_made = json.dumps(pending_action, sort_keys=True, default=str) != card_at_start
+                if not card_made and (lines := balance_lines(turn_sources, reply, user_text)):
+                    reply = reply + "\n\n" + "\n".join(lines)
                 if (lines := shown_by_app(turn_sources, reply)):
                     reply = reply + "\n\n" + "\n".join(lines)
 
                 # the policy does not answer it: keep the question, without a name, for HR (policy_gaps.py)
-                if policy_gaps.record_from_turn(last_turn["policy_searches"], reply):
+                if policy_gaps.record_from_turn(last_turn["policy_searches"], reply, user_text):
                     print("  [policy gap] the question is kept for HR")
                 print(f"\nAgent: {reply}")
                 save_message(me, "assistant", reply)

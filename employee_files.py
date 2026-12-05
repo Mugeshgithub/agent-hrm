@@ -57,10 +57,10 @@ def transcribe_with_claude(data, file_type):
     block = {"type": "document" if file_type == "pdf" else "image",
              "source": {"type": "base64", "media_type": documents.FILE_TYPES[file_type], "data": base64.b64encode(data).decode()}}
     response = anthropic.Anthropic().messages.create(
-        model=CLAUDE_MODEL, max_tokens=12000, system=TRANSCRIBE_PROMPT,
+        model=CLAUDE_MODEL, max_tokens=16000, **models.settings(models.SMALL_EFFORT), system=TRANSCRIBE_PROMPT,
         messages=[{"role": "user", "content": [block, {"type": "text", "text": "Transcribe it."}]}])
     text = "".join(b.text for b in response.content if b.type == "text").strip()
-    return text, response.stop_reason != "max_tokens"
+    return text, response.stop_reason not in ("max_tokens", "refusal")    # a refusal is never a complete transcription
 
 
 def _transcribe(data, file_type):

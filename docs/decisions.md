@@ -442,3 +442,11 @@ Known weak spots, measured and not fixed yet. Remove a line when its fix merges.
 - **Why:** the address opened straight on the sign-in page, with nothing for a company that wants to know what it is.
 - **Cost:** two root layouts, so moving between a French page and the app reloads the page; the legal notice shows the publisher's home address, as the law asks of a sole trader (a domiciliation address can replace it).
 - **Change it when:** self-serve sign-up exists (the button then opens it), or prices are decided.
+
+### 61. The assistant moves to Haiku 5.5, with thinking off; the leave type is always the person's choice (PR #97, 2026-12-04)
+- **Chose:** Haiku 5.5 for the assistant, documents and the law search and sync ([models.py](../models.py)). Thinking off, as on 4.5, except in single calls (the CV summary). No `temperature` (refused). Refusals get a fixed answer. Law re-order: a JSON schema, 40 candidates. Fixes for what the full suite found: the leave type is asked whenever none is named, weekdays too ([leave_type_ask.py](../leave_type_ask.py)); a balance question gets the tool's own sentence under the reply; policy gaps are grouped by a topic named in 2-4 words (threshold 0.72); the number guard catches an old figure said as a bare number.
+- **Not chosen:** thinking in the agent loop (27/28 either way, a third slower, and the API refuses a request whose earlier turns changed); a silent casual default on weekdays (it chose the person's balance for them); gaps grouped on whole questions (same topic 0.48-0.79 vs neighbours 0.31-0.81: no threshold works).
+- **Why:** Haiku 4.5's retirement date has passed (not sooner than 15 Oct 2026), and Haiku 5.5 costs a tenth ($0.10 / $0.50 per million tokens).
+- **Cost:** a weekday booking with no type named takes one more message; a law search about 0.3 s more (3.5 s); a gap costs one small call; the same text is about 30% more tokens (limits raised).
+- **Change it when:** the guards keep the conversation append-only (then try thinking in the loop), or law searches feel slow (20 candidates: 49/50).
+- **Measured:** first full suite 224/228 with 8 retries; each fix 3/3, the retried ones 5/5 (the French "pressure to resign" escalation 4/5, the model's own judgement); law recall 50/50, 20/20, 14/14 three times.
