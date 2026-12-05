@@ -1113,6 +1113,7 @@ def answer_turn(user_text):
         agreement_retry_used = False
         search_retry_used = False
         contract_retry_used = False
+        escalate_retry_used = False
         booking_retry_used = False
         decision_retry_used = False
         pending_lookup_used = False
@@ -1131,6 +1132,7 @@ def answer_turn(user_text):
         # the search results already in this conversation (search_first.py): an answer from them is checked against them, like this turn's
         earlier = search_first.earlier_results(messages)
         said_before = earlier_replies(messages)   # their figures may not come back as plain numbers ("the 12 I quoted earlier"): number_guard.py
+        card_at_start = json.dumps(pending_action, sort_keys=True, default=str)   # to know whether THIS answer put something on a card
         last_turn["earlier_sources"] = []
         last_turn["escalated"] = None             # the reply sensitive.escalate gave, when the model called escalate_to_hr
 
@@ -1213,6 +1215,14 @@ def answer_turn(user_text):
                         messages.append(run_uses(uses))
                         continue
                 sources = turn_sources + last_turn["earlier_sources"]      # what this answer may rest on: this turn's results, or the earlier searches it came from
+
+                # guardrail in code: a sensitive matter is passed to HR, not only offered ("souhaitez-vous que je le fasse ?"): one retry (sensitive.py)
+                if not escalate_retry_used and (fix := sensitive.offer_nudge(last_turn["tools_called"], reply)):
+                    escalate_retry_used = True
+                    guards.retried("escalate", recheck=lambda: sensitive.offer_nudge(last_turn["tools_called"], reply))
+                    print("  [guard] offered to pass a matter to HR instead of doing it: asking again")
+                    messages.append({"role": "user", "content": fix})
+                    continue
 
                 # guardrail in code: a question about where a new hire's contract stands, or a request to send one, is answered from get_contract_status (contract_first.py). One retry.
                 if not contract_retry_used and (fix := contract_first.nudge(role, user_text, last_turn["tools_called"])):
@@ -1379,7 +1389,8 @@ def answer_turn(user_text):
                 # lines a tool marks shown_by_app ("16 Nov: still waiting for your manager's decision", "2 past requests need a decision") are added
                 # by code under the reply, word for word: the model left them out or reworded them (tools.past_waiting, tools.past_decisions_line)
                 # a balance question: the tool's own sentence for each balance, under the reply when the reply says it in other words (tools.balance_lines)
-                if not pending_action and (lines := balance_lines(turn_sources, reply, user_text)):
+                card_made = json.dumps(pending_action, sort_keys=True, default=str) != card_at_start
+                if not card_made and (lines := balance_lines(turn_sources, reply, user_text)):
                     reply = reply + "\n\n" + "\n".join(lines)
                 if (lines := shown_by_app(turn_sources, reply)):
                     reply = reply + "\n\n" + "\n".join(lines)

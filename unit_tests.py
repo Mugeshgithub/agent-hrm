@@ -3102,6 +3102,39 @@ def a_balance_said_in_other_words_gets_the_tools_own_sentence_under_it_and_only_
     assert balance_lines([], own, "How many casual days do I have?") == []                                          # no tool result: nothing to add
 
 
+@test
+def the_balance_sentence_is_added_even_with_an_older_card_waiting_but_not_under_a_card_made_in_this_answer():
+    import demo_data, tools
+    with contextlib.redirect_stdout(io.StringIO()):
+        demo_data.init_all(reset=True)
+        agent = load_agent()
+        said = tools.balance_words("casual", tools.get_employee("E001")["casual_balance"], tools.pending_days_by_type("E001").get("casual", 0))[0]
+        older = {"tool": "apply_leave", "kind": "leave", "items": [{"input": {"leave_type": "casual"}, "details": "an older card"}]}
+        # CI, 4 Dec 2026: a card left by an earlier message stopped the sentence; only a card made in THIS answer should
+        agent.client = FakeAgentClaude([("get_leave_balance", {"leave_type": "casual"}), "You have some casual days left."])
+        with agent.using(agent.Conversation("E001", messages=[{"role": "user", "content": "How many casual days do I have?"}])) as c:
+            c.pending.update(older)
+            reply = agent.answer_turn("How many casual days do I have?")
+    assert reply.endswith(said), reply
+
+
+@test
+def a_sensitive_matter_only_offered_to_hr_is_sent_back_once_but_a_ticket_offer_or_a_done_hand_over_is_not():
+    import sensitive
+    offered = ["Je peux transmettre votre situation directement à Narmadha, du service RH (narmadha@cognivexai.eu), via un signalement confidentiel : "
+               "souhaitez-vous que je le fasse ?",                                                                   # Haiku 5.5 in CI, 4 Dec 2026
+               "Je ne peux pas le traiter moi-même, mais je peux transmettre votre message à une personne des RH, qui vous répondra directement.",
+               "I can pass this on to HR if you want.", "Shall I forward this to HR for you?",
+               "Je peux transmettre votre situation à HR de façon confidentielle : dites-moi simplement si vous souhaitez que je le fasse."]
+    for reply in offered:
+        assert sensitive.offer_nudge([], reply) == sensitive.ESCALATE_NOW, reply
+        assert sensitive.offer_nudge(["escalate_to_hr"], reply) is None                                           # it was passed on: nothing to ask
+    for reply in ["Would you like me to raise an HR ticket so HR can confirm?", "Je transmets aux RH : Narmadha vous contactera.",
+                  "I'm passing it to HR now: Narmadha (narmadha@cognivexai.eu) will contact you.", "HR can tell you more: contact Narmadha.",
+                  "You have 8 casual days.", ""]:
+        assert sensitive.offer_nudge([], reply) is None, reply
+
+
 # ---------- named weekdays: the dates fall on the days the person named (named_days.py) ----------
 
 @test

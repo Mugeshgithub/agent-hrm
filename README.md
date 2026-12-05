@@ -82,7 +82,7 @@ flowchart LR
 - **Every fix is measured:** the eval it targets runs at least 10 times before and after, then the full suite. For example,
   "which requests are pending?" went from 17/20 to 20/20 with the count check.
 - **Unit tests** cover everything that has no AI in it (roles, leave rules, onboarding, retention, the guardrails):
-  182 in `unit_tests.py` plus five more test files, all on Postgres, among them 10 people chatting at the same time and 31 tests of
+  184 in `unit_tests.py` plus five more test files, all on Postgres, among them 10 people chatting at the same time and 31 tests of
   two people acting at the same moment and of the database upgrading itself (`parallel_tests.py`). They run on every push and pull request, with a type check and
   a build of the web app.
 
